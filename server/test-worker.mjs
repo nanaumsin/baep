@@ -266,11 +266,26 @@ globalThis.fetch = async (input, init = {}) => {
     }
     case 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com':
       return jsonRes(200, { keys: [googleJwk] }, { 'Cache-Control': 'public, max-age=20000' });
+    case 'https://apis-navi.kakaomobility.com/v1/directions': {
+      if (headers.get('Authorization') !== 'KakaoAK ' + baseEnv.KAKAO_REST_KEY) return jsonRes(401, { msg: 'bad key' });
+      if (mockMode.naviFail) return jsonRes(500, { msg: 'secret upstream detail' });
+      const [ox, oy] = u.searchParams.get('origin').split(',').map(Number);
+      const [dx, dy] = u.searchParams.get('destination').split(',').map(Number);
+      // 경도,위도 순서의 vertexes. 일직선 위 점 50개 + 꺾이는 점 하나 (단순화로 줄어드는지 확인)
+      const v = [];
+      for (let i = 0; i <= 50; i++) v.push(ox + ((dx - ox) * i) / 50, oy + ((dy - oy) * i) / 50);
+      v.push(dx + 0.01, dy);
+      return jsonRes(200, { routes: [{ result_code: 0, summary: { distance: 3837, duration: 847, fare: { taxi: 7600, toll: 0 } }, sections: [{ roads: [{ vertexes: v }] }] }] });
+    }
     case 'https://kapi.kakao.com/v1/user/unlink':
       return jsonRes(200, { id: Number(new URLSearchParams(body).get('target_id')) });
   }
   throw new Error('예상 못한 fetch: ' + url);
 };
+
+/* 가짜 Cloudflare 캐시 (caches.default) */
+const routeCache = new Map();
+globalThis.caches = { default: { async match(r) { const t = routeCache.get(r.url); return t == null ? undefined : new Response(t); }, async put(r, res) { routeCache.set(r.url, await res.text()); } } };
 
 /* ---------------- 시험 도구 ---------------- */
 let pass = 0;
@@ -1244,6 +1259,70 @@ await test('없는 주소 404, 잘못된 방식 405', async () => {
   eq((await call('/auth/check-id', { method: 'POST' })).status, 405);
   const j = await (await call('/nope')).json();
   eq([j.ok, j.code], [false, 'NOT_FOUND']);
+});
+
+
+/* ---------------- 택시 연습 도로 경로 (GET /route) ---------------- */
+const routeCall = (q, { origin = GH, ip = '1.1.1.1', method = 'GET', env = baseEnv } = {}) =>
+  call('/route' + q, { method, env, headers: { ...(origin ? { Origin: origin } : {}), 'cf-connecting-ip': ip } });
+
+await test('route : 정상 — 카카오모빌리티 경로를 [위도,경도]로 줄여서, 키는 헤더로만, 두 번째는 캐시', async () => {
+  routeCache.clear();
+  const r = await routeCall('?from=37.256,127.067&to=ajou', { ip: '10.0.0.1' });
+  eq(r.status, 200);
+  eq(r.headers.get('access-control-allow-origin'), GH);
+  eq(r.headers.get('x-route-cache'), 'miss');
+  const j = await r.json();
+  eq([j.m, j.s, j.taxi], [3837, 847, 7600]);
+  assert(Array.isArray(j.path) && j.path.length >= 2 && j.path.length < 10, '단순화돼야 해요: ' + j.path.length);
+  eq(j.path[0], [37.256, 127.067], '첫 점은 출발지(위도,경도)');
+  const nc = calls.filter((c) => c.url.startsWith('https://apis-navi.kakaomobility.com/'));
+  eq(nc.length, 1);
+  const q = new URL(nc[0].url).searchParams;
+  eq([q.get('origin'), q.get('destination')], ['127.067,37.256', '127.0473,37.2797']);
+  assert(!nc[0].url.includes('kakao-rest-key'), '키는 주소에 없어요');
+  assert(!JSON.stringify(j).includes('kakao-rest-key'));
+  // 앱(안드로이드) 주소 + 좌표 목적지도 돼요, 같은 요청은 캐시
+  const r2 = await routeCall('?from=37.256,127.067&to=ajou', { ip: '10.0.0.1', origin: APP });
+  eq([r2.status, r2.headers.get('x-route-cache'), r2.headers.get('access-control-allow-origin')], [200, 'hit', APP]);
+  eq(calls.filter((c) => c.url.startsWith('https://apis-navi')).length, 1, '캐시면 다시 부르지 않아요');
+  const r3 = await routeCall('?from=37.256,127.067&to=37.251,127.071', { ip: '10.0.0.1' });
+  eq(r3.status, 200);
+  const h = await (await call('/')).json();
+  assert(h.routes.some((x) => x.includes('/route')), '설정 확인에 /route 가 보여요');
+});
+
+await test('route : 잘못된 좌표·목적지·추가 값은 400 point', async () => {
+  for (const q of ['?from=37.256,127.067', '?from=37.2560,127.067&to=ajou', '?from=abc&to=ajou', '?from=40.000,127.000&to=ajou',
+    '?from=37.256,127.067&to=nowhere', '?from=37.256,127.067&to=37.256,127.067', '?from=37.256,127.067&to=ajou&x=1', '?from=37.256,127.067&to=ajou&to=ytst']) {
+    const r = await routeCall(q, { ip: '10.0.0.2' });
+    eq([q, r.status, (await r.json()).error], [q, 400, 'point']);
+  }
+  eq(calls.filter((c) => c.url.startsWith('https://apis-navi')).length, 0);
+});
+
+await test('route : 허용 안 된 주소는 403 (CORS 헤더 없음), POST 는 405, 키 없으면 503, 업스트림 실패는 502', async () => {
+  for (const o of ['https://evil.example', null]) {
+    const r = await routeCall('?from=37.256,127.067&to=ajou', { origin: o, ip: '10.0.0.3' });
+    eq([r.status, (await r.json()).error, r.headers.get('access-control-allow-origin')], [403, 'origin', null]);
+  }
+  eq((await routeCall('?from=37.256,127.067&to=ajou', { method: 'POST', ip: '10.0.0.3' })).status, 405);
+  routeCache.clear();
+  const { KAKAO_REST_KEY, ...noKey } = baseEnv;
+  const k = await routeCall('?from=37.256,127.067&to=lake', { ip: '10.0.0.3', env: noKey });
+  eq([k.status, (await k.json()).error], [503, 'key']);
+  mockMode.naviFail = true;
+  const u = await routeCall('?from=37.256,127.067&to=lake', { ip: '10.0.0.3' });
+  const uj = await u.json();
+  eq([u.status, uj.error, uj.status], [502, 'upstream', 500]);
+  assert(!JSON.stringify(uj).includes('secret upstream'), '카카오 응답 본문은 넘기지 않아요');
+});
+
+await test('route : 한 사람 1분 20번 넘으면 429 (retry-after), 다른 사람은 괜찮아요', async () => {
+  for (let i = 0; i < 20; i++) eq((await routeCall('?from=37.256,127.067&to=ytst', { ip: '10.0.0.9' })).status, 200);
+  const r = await routeCall('?from=37.256,127.067&to=ytst', { ip: '10.0.0.9' });
+  eq([r.status, (await r.json()).error, r.headers.get('retry-after')], [429, 'rate', '60']);
+  eq((await routeCall('?from=37.256,127.067&to=ytst', { ip: '10.0.0.10' })).status, 200);
 });
 
 /* =================================================================== */

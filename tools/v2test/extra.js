@@ -3,7 +3,7 @@ const vis = (p, sel) => p.evaluate(s => [...document.querySelectorAll(s)].filter
 const txt = p => p.evaluate(() => document.getElementById('app').innerText);
 function netCounter(c) { const n = { fs: 0, worker: 0, urls: [] }; c.on('request', r => { const u = r.url(); if (u.startsWith('https://fakefs.test')) { n.fs++; n.urls.push(u + ' ' + (r.postData() || '').slice(0, 80)); } if (u.includes('workers.dev')) { n.worker++; n.urls.push(u); } }); return n; }
 (async () => {
-  await L.start('/home/claude/BaepApp/web');
+  await L.start('/home/claude/baep/web');
 
   /* 1. 시연 계정: 외부 호출 0건 */
   for (const [id, scr] of [['baeum', 'home'], ['friend', 'thome'], ['admin', 'admin']]) {
@@ -87,6 +87,6 @@ function netCounter(c) { const n = { fs: 0, worker: 0, urls: [] }; c.on('request
 
   console.log('ERRORS', L.errors);
   const fails = L.results.filter(r => !r.ok).length; console.log(`extra: ${L.results.length - fails} pass, ${fails} fail`);
-  require('fs').writeFileSync('/home/claude/v2test/extra-result.json', JSON.stringify({ results: L.results, errors: L.errors }, null, 1));
+  require('fs').writeFileSync('/home/claude/baep/tools/v2test/extra-result.json', JSON.stringify({ results: L.results, errors: L.errors }, null, 1));
   await L.stop();
 })().catch(async e => { console.error('CRASH', e); console.log('ERRORS', L.errors); await L.stop(); process.exit(1); });

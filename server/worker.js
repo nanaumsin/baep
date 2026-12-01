@@ -113,6 +113,7 @@ const ROUTES = [
   'GET  /auth/kakao/callback',
   'GET  /auth/naver/callback',
   'POST /auth/delete',
+  'GET  /route?from=<위도,경도>&to=<장소key|위도,경도>  (택시 연습 도로 경로)',
 ];
 
 /* ===================================================================== */
@@ -136,6 +137,7 @@ export default {
         return m[2] === 'start' ? await authStart(m[1], url, env, origins) : await authCallback(m[1], req, url, env);
       }
       if (path === '/auth/delete' && req.method === 'POST') return await authDelete(req, env, origins, cors);
+      if (path === '/route') return await taxiRoute(req, url, env, ctx, origins);
       if (path === '/auth/check-id' && req.method === 'GET') return await checkId(url, env, cors);
       if (path === '/auth/login' && req.method === 'POST') return await login(req, env, origins, cors);
       if (path === '/auth/signup' && req.method === 'POST') return await signup(req, env, origins, cors);
@@ -275,6 +277,157 @@ async function readJson(req, maxBytes = MAX_BODY_BYTES) {
 }
 const badJson = (cors) => fail(400, 'BAD_JSON', '요청 형식이 잘못됐어요', cors);
 const badInput = (cors) => fail(400, 'BAD_INPUT', '입력한 내용이 너무 길거나 형식이 맞지 않아요', cors);
+
+
+/* ============================ 택시 연습 도로 경로 ============================ */
+
+const ROUTE_API = 'https://apis-navi.kakaomobility.com/v1/directions';
+const ROUTE_MAX_POINTS = 1500; // 아주 긴 경로도 무료 요금제의 CPU 한도 안에서 처리하게 점을 줄여요
+// 페이지의 기본 도착지예요. 시범 기간에는 검색한 장소의 좌표도 받아요
+const ROUTE_PLACES = {
+  ajou: [37.2797, 127.0473], ytst: [37.251528, 127.071347], mpst: [37.245799, 127.057364], cmst: [37.259485, 127.078945],
+  mtst: [37.253019, 127.040389], gjst: [37.2886, 127.0514], lake: [37.281433, 127.069243], cafe: [37.2528, 127.069],
+  sdc: [37.2575, 127.051], khu: [37.2398, 127.0832],
+};
+const ROUTE_TOLERANCE_M = 6; // tools/fetch_routes.py와 같은 값이에요
+const ROUTE_CACHE_SECONDS = 604800; // 같은 요청은 일주일 동안 저장해 둔 값을 줘요
+const ROUTE_WINDOW_MS = 60000;
+const ROUTE_LIMIT_PER_IP = 20; // 한 사람은 1분에 20번까지
+const ROUTE_LIMIT_TOTAL = 240; // 서버 인스턴스 하나당 1분에 240번까지
+
+// 요청 수는 서버 인스턴스별로 세요. 정확한 제한은 아니고, 좌표·도착지 제한과 저장을 돕는 안전장치예요
+const routeHits = new Map();
+let routeTotal = { start: 0, count: 0 };
+function routeLimited(ip, now) {
+  if (now - routeTotal.start >= ROUTE_WINDOW_MS) routeTotal = { start: now, count: 0 };
+  if (++routeTotal.count > ROUTE_LIMIT_TOTAL) return true;
+  if (routeHits.size > 2000) for (const [k, v] of routeHits) if (now - v.start >= ROUTE_WINDOW_MS) routeHits.delete(k);
+  let h = routeHits.get(ip);
+  if (!h || now - h.start >= ROUTE_WINDOW_MS) { h = { start: now, count: 0 }; routeHits.set(ip, h); }
+  return ++h.count > ROUTE_LIMIT_PER_IP;
+}
+
+function routeKm(a, b) {
+  const t = Math.PI / 180, dLa = (b.lat - a.lat) * t, dLo = (b.lon - a.lon) * t;
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * t) * Math.cos(b.lat * t) * Math.sin(dLo / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+
+function routeParsePoint(v) {
+  // 소수 3자리로 고정해요. 같은 자리가 여러 표기로 저장되지 않게 하려는 거예요
+  const m = /^(\d{2}\.\d{3}),(\d{3}\.\d{3})$/.exec(v || '');
+  if (!m) return null;
+  const p = { lat: +m[1], lon: +m[2] };
+  return p.lat >= 33 && p.lat <= 39 && p.lon >= 124 && p.lon <= 132 ? p : null; // 국내 좌표만 받아요
+}
+
+function routeParseTo(v) {
+  if (!Object.prototype.hasOwnProperty.call(ROUTE_PLACES, v)) return routeParsePoint(v);
+  const [lat, lon] = ROUTE_PLACES[v];
+  return { lat, lon };
+}
+
+// Douglas-Peucker. 좌표는 [위도, 경도]
+function routeSimplify(points, tol = ROUTE_TOLERANCE_M) {
+  if (points.length < 3) return points;
+  const cos0 = Math.cos((points[0][0] * Math.PI) / 180);
+  const xy = (p) => [p[1] * 111320 * cos0, p[0] * 110540];
+  const keep = new Array(points.length).fill(false);
+  keep[0] = keep[points.length - 1] = true;
+  const stack = [[0, points.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    if (b <= a + 1) continue;
+    const [ax, ay] = xy(points[a]);
+    const [bx, by] = xy(points[b]);
+    const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+    let worst = -1, at = -1;
+    for (let i = a + 1; i < b; i++) {
+      const [px, py] = xy(points[i]);
+      const t = len2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+      const d = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+      if (d > worst) { worst = d; at = i; }
+    }
+    if (worst > tol) {
+      keep[at] = true;
+      stack.push([a, at], [at, b]);
+    }
+  }
+  return points.filter((_, i) => keep[i]);
+}
+
+function routeExtract(body) {
+  const route = body && body.routes && body.routes[0];
+  if (!route || route.result_code !== 0) return null;
+  const points = [];
+  for (const section of route.sections || []) {
+    for (const road of section.roads || []) {
+      const v = road.vertexes || [];
+      for (let i = 0; i + 1 < v.length; i += 2) {
+        if (!Number.isFinite(v[i]) || !Number.isFinite(v[i + 1])) return null;
+        const p = [+v[i + 1].toFixed(6), +v[i].toFixed(6)]; // vertexes는 경도, 위도 순서예요
+        const last = points[points.length - 1];
+        if (!last || last[0] !== p[0] || last[1] !== p[1]) points.push(p);
+      }
+    }
+  }
+  const s = route.summary || {}, fare = s.fare || {};
+  if (points.length < 2 || !(s.distance > 0) || !(s.duration > 0) || !(fare.taxi > 0)) return null;
+  const step = Math.ceil(points.length / ROUTE_MAX_POINTS);
+  const thin = step > 1 ? points.filter((_, i) => i % step === 0 || i === points.length - 1) : points;
+  return { path: routeSimplify(thin), m: s.distance, s: s.duration, taxi: fare.taxi };
+}
+
+function routeReply(status, body, origin, extra = {}) {
+  const headers = { 'content-type': 'application/json; charset=utf-8', 'x-content-type-options': 'nosniff', vary: 'Origin', ...extra };
+  if (origin) headers['access-control-allow-origin'] = origin;
+  return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers });
+}
+
+/* GET /route — 택시 연습(web/taxi.html)에서 탑승 핀을 옮겼을 때 실제 도로 경로·택시 요금을 받아요.
+   팀원의 cloudflare/route-worker.js 를 옮겨 왔어요. 키는 env.KAKAO_REST_KEY, 허용 주소는 ALLOWED_ORIGINS(앱과 같음).
+   응답: {path:[[위도,경도],...], m:미터, s:초, taxi:원}  /  실패: {error:'origin'|'method'|'point'|'rate'|'key'|'upstream'|'route'} */
+async function taxiRoute(req, url, env, ctx, origins) {
+  const origin = req.headers.get('Origin');
+  const allowed = originOk(origin, origins) ? (origins.includes('*') && !origin ? '*' : origin) : null;
+  if (!allowed) return routeReply(403, { error: 'origin' }); // 브라우저가 아닌 호출까지 막지는 못해서 지역 제한과 함께 써요
+  if (req.method !== 'GET') return routeReply(405, { error: 'method' }, allowed);
+
+  // from과 to만 한 번씩 받아요. 다른 값을 붙여 저장을 비켜 가지 못하게 하려는 거예요
+  const keys = [...url.searchParams.keys()].sort().join();
+  if (keys !== 'from,to') return routeReply(400, { error: 'point' }, allowed);
+  const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+  const a = routeParsePoint(from), b = routeParseTo(to);
+  if (!a || !b || routeKm(a, b) < 0.05) return routeReply(400, { error: 'point' }, allowed);
+
+  if (routeLimited(req.headers.get('cf-connecting-ip') || 'unknown', Date.now())) return routeReply(429, { error: 'rate' }, allowed, { 'retry-after': '60' });
+
+  const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+  const cacheKey = new Request(`${url.origin}/route?from=${from}&to=${to}`);
+  const hit = cache ? await cache.match(cacheKey) : null;
+  if (hit) return routeReply(200, await hit.text(), allowed, { 'cache-control': 'public, max-age=86400', 'x-route-cache': 'hit', 'access-control-expose-headers': 'x-route-cache' });
+
+  const key = env.KAKAO_REST_KEY;
+  if (!key) return routeReply(503, { error: 'key' }, allowed);
+
+  const query = new URLSearchParams({ origin: `${a.lon},${a.lat}`, destination: `${b.lon},${b.lat}` });
+  let res;
+  try {
+    res = await fetch(`${ROUTE_API}?${query}`, { headers: { Authorization: `KakaoAK ${key}` }, signal: AbortSignal.timeout(4000) });
+  } catch {
+    return routeReply(502, { error: 'upstream' }, allowed);
+  }
+  if (!res.ok) return routeReply(502, { error: 'upstream', status: res.status }, allowed); // 카카오 응답 본문은 그대로 넘기지 않아요
+  const route = routeExtract(await res.json().catch(() => null));
+  if (!route) return routeReply(502, { error: 'route' }, allowed);
+
+  const text = JSON.stringify(route);
+  if (cache) {
+    const p = cache.put(cacheKey, new Response(text, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': `public, max-age=${ROUTE_CACHE_SECONDS}` } }));
+    if (ctx && ctx.waitUntil) ctx.waitUntil(p); else await p;
+  }
+  return routeReply(200, text, allowed, { 'cache-control': 'public, max-age=86400', 'x-route-cache': 'miss', 'access-control-expose-headers': 'x-route-cache' });
+}
 
 /* ============================ 설정 확인 ============================ */
 

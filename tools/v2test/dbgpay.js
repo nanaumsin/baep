@@ -1,6 +1,6 @@
 const L = require('./lib'); const { A, sleep, BE } = L; const B = BE.B;
 (async () => {
-  await L.start('/home/claude/BaepApp/web');
+  await L.start('/home/claude/baep/web');
   B.secrets.set('kimbok', { pw: 'secret1', role: 'mentee', uids: ['acct:kimbok'] });
   const put=(p,d)=>B.docs.set(p,d);
   put('baep_accounts/kimbok', { role: 'mentee', sr:{name:'김복순'}, createdAt: 1, ownerUids: ['acct:kimbok'] });

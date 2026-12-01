@@ -3,7 +3,9 @@ package kr.baepu.app;
 import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.Manifest;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -15,6 +17,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -30,6 +33,8 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.SystemBarStyle;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -38,6 +43,7 @@ import androidx.webkit.WebViewAssetLoader;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 배프 앱 = web/ 폴더의 HTML을 앱 화면 전체에 띄우는 껍데기예요.
@@ -64,6 +70,14 @@ public class MainActivity extends ComponentActivity {
     private WebViewAssetLoader assetLoader;
     private boolean clearHistoryAfterLoad = false;
     private long lastBackAt = 0;
+
+    // 택시 연습(taxi.html)의 "내 위치" 버튼 → 웹 위치 권한 요청을 안드로이드 위치 권한으로 이어 줘요.
+    private static final String[] LOCATION_PERMS = {
+            Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION };
+    private String geoOrigin;
+    private GeolocationPermissions.Callback geoCallback;
+    private final ActivityResultLauncher<String[]> locationPermission =
+            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), this::onLocationResult);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -123,6 +137,7 @@ public class MainActivity extends ComponentActivity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
+        s.setGeolocationEnabled(true);                // 택시 연습의 "내 위치" (권한은 onGeolocationPermissionsShowPrompt)
         s.setTextZoom(100);                           // 글씨 크기는 앱 안 "글자 크게" 버튼으로 조절
         s.setUserAgentString(s.getUserAgentString() + " BaepApp/1.0");
 
@@ -178,6 +193,47 @@ public class MainActivity extends ComponentActivity {
         public void onCloseWindow(WebView window) {
             closePopup(window);
         }
+
+        @Override
+        public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+            // 앱 안 화면(appassets)만 위치를 쓸 수 있어요. 결제창 같은 바깥 사이트에는 주지 않아요.
+            if (origin == null || !origin.startsWith(APP_ORIGIN)) {
+                callback.invoke(origin, false, false);
+                return;
+            }
+            if (hasLocationPermission()) {
+                callback.invoke(origin, true, false);
+                return;
+            }
+            if (geoCallback != null) geoCallback.invoke(geoOrigin, false, false); // 앞의 요청이 남아 있으면 거절로 끝내요
+            geoOrigin = origin;
+            geoCallback = callback;
+            locationPermission.launch(LOCATION_PERMS);
+        }
+
+        @Override
+        public void onGeolocationPermissionsHidePrompt() {
+            geoOrigin = null;
+            geoCallback = null;
+        }
+    }
+
+    private boolean hasLocationPermission() {
+        for (String p : LOCATION_PERMS) {
+            if (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) return true;
+        }
+        return false;
+    }
+
+    private void onLocationResult(Map<String, Boolean> result) {
+        GeolocationPermissions.Callback cb = geoCallback;
+        String origin = geoOrigin;
+        geoCallback = null;
+        geoOrigin = null;
+        if (cb == null) return;
+        boolean granted = false;
+        for (Boolean v : result.values()) if (Boolean.TRUE.equals(v)) granted = true; // 대략적인 위치만 허용해도 돼요
+        cb.invoke(origin, granted, false);
     }
 
     // ------------------------------------------------- 결제 앱·전화·문자 등 바깥 앱

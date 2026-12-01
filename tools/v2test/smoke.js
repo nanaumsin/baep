@@ -1,6 +1,6 @@
 const L = require('./lib');
 (async () => {
-  await L.start('/home/claude/BaepApp/web');
+  await L.start('/home/claude/baep/web');
   const { p } = await L.ctx('smoke');
   await p.goto(L.ROOT + '/index.html'); await L.sleep(1500);
   console.log(await L.st(p));

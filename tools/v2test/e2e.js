@@ -11,7 +11,7 @@ async function signupMentee(p, id, pw, name, phone) {
 async function login(p, id, pw) { if (await p.evaluate(() => S.screen === 'splash')) await A(p, 'spl-go'); await fill(p, '#lg-id', id); await fill(p, '#lg-pw', pw); await A(p, 'login'); await sleep(700); }
 const lsDump = p => p.evaluate(() => JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)]))));
 (async () => {
-  await L.start('/home/claude/BaepApp/web');
+  await L.start('/home/claude/baep/web');
   BE.seedAdmin('opsadmin', 'adminpw1');
   B.secrets.set('lockuser', { pw: 'rightpw1', role: 'mentee' });
 
@@ -56,7 +56,7 @@ const lsDump = p => p.evaluate(() => JSON.stringify(Object.fromEntries(Object.ke
   await F1.goto(L.ROOT + '/index.html'); await sleep(600);
   await A(F1, 'spl-go'); await A(F1, 'go', 'pick'); await A(F1, 'join', 'mentor');
   await fill(F1, '#tu-id', 'minji01'); await fill(F1, '#tu-pw', 'friendpw'); await fill(F1, '#tu-pw2', 'friendpw');
-  await F1.setInputFiles('#tu-file', '/home/claude/v2test/tiny.png'); await sleep(400);
+  await F1.setInputFiles('#tu-file', '/home/claude/baep/tools/v2test/tiny.png'); await sleep(400);
   await fill(F1, '#tu-name', '김민지'); await fill(F1, '#tu-school', '경희대학교'); await fill(F1, '#tu-major', '산업경영공학과');
   await A(F1, 'tu-next1'); await sleep(500);
   check('friend signup step 2 (id available)', (await L.st(F1)).screen === 'tsign2', await L.toastText(F1));
@@ -65,7 +65,7 @@ const lsDump = p => p.evaluate(() => JSON.stringify(Object.fromEntries(Object.ke
   await fill(F1, '#tu-intro', '천천히 알려드릴게요 <b>굵게</b>');
   await A(F1, 'tu-next2');
   await fill(F1, '#tu-phone', '010-3333-4444'); await A(F1, 'tu-code'); await fill(F1, '#tu-code', '123456'); await A(F1, 'tu-verify');
-  await F1.setInputFiles('#tu-crime', '/home/claude/v2test/tiny.png'); await sleep(300);
+  await F1.setInputFiles('#tu-crime', '/home/claude/baep/tools/v2test/tiny.png'); await sleep(300);
   await fill(F1, '#tu-acct', '12345678901'); await A(F1, 'agree', 'tu-all');
   await shot(F1, '04-friend-step3');
   await A(F1, 'tu-submit'); await sleep(1000); s = await L.st(F1);
@@ -176,7 +176,7 @@ const lsDump = p => p.evaluate(() => JSON.stringify(Object.fromEntries(Object.ke
   check('withdraw → /auth/delete, signed out, docs gone', B.workerCalls.some(c => c.path === '/auth/delete') && !BE.get('baep_accounts/kimbok') && !s.me && !s.ses.acct && !(await lsDump(M2)).includes('baep3_acc_kimbok'), s);
   await shot(M2, '21-withdrawn');
 
-  require('fs').writeFileSync('/home/claude/v2test/e2e-result.json', JSON.stringify({ results: L.results, errors: L.errors, denied: B.denied }, null, 1));
+  require('fs').writeFileSync('/home/claude/baep/tools/v2test/e2e-result.json', JSON.stringify({ results: L.results, errors: L.errors, denied: B.denied }, null, 1));
   console.log('ERRORS', L.errors); console.log('DENIED', B.denied);
   await L.stop();
 })().catch(async e => { console.error('CRASH', e); console.log('ERRORS', L.errors); console.log('DENIED', B.denied); await L.stop(); process.exit(1); });
