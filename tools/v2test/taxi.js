@@ -10,7 +10,7 @@ const shot = (p, n) => p.screenshot({ path: `/home/claude/shots/taxi-${n}.png` }
     p.on('pageerror', e => own.push(e.message));
     await p.goto(L.ROOT + '/taxi.html?mode=practice&big=1'); await sleep(2500);
     const info = await p.evaluate(() => ({ key: CONFIG.KAKAO_JS_KEY, api: CONFIG.ROUTE_API, svg: !!document.querySelector('svg'), notice: document.body.innerText.includes('진짜로 호출·결제되지 않아요') }));
-    check('taxi.html standalone: empty key, local route api, SVG map, notice', info.key === '' && info.api === 'https://baep.bc0521.workers.dev/route' && info.svg && info.notice, info);
+    check('taxi.html standalone: map key set, local route api, SVG fallback offline, notice', /^[0-9a-f]{32}$/.test(info.key) && info.api === 'https://baep.bc0521.workers.dev/route' && info.svg && info.notice, info);
     check('taxi.html standalone: no own-code console errors', own.length === 0, own);
     await shot(p, 'standalone'); await c.close();
   }
