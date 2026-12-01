@@ -17,7 +17,7 @@ window.BAEP_MODE = 'demo';
    카카오 개발자 콘솔 › 배프 앱 › 플랫폼 키 › JavaScript 키
    (REST 키가 아니에요. 비워 두면 그림 지도로 연습해요.
     JavaScript SDK 도메인에 https://nanaumsin.github.io 와 https://appassets.androidplatform.net 를 등록해야 지도가 떠요) */
-window.BAEP_KAKAO_JS_KEY = '';
+window.BAEP_KAKAO_JS_KEY = '1ed386eca684069e65bad635e28a2636';
 
 (function () {
   var m = window.BAEP_MODE === 'live' ? 'live' : 'demo';
