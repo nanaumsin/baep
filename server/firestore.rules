@@ -139,7 +139,7 @@ service cloud.firestore {
        만들기: 배움님(role mentee)만, from 은 나, st 는 'wait', 결제 필드 없음,
                amount 는 요금표 금액(60분 2만·3만 / 90분 2.5만·4만), 받는 프렌드는 승인된 프렌드
        고치기:
-         · 받은 프렌드: st·why·updated·fdone 만. st 는 wait→ok(수락) / wait→no(거절) /
+         · 받은 프렌드: st·why·updated·fdone 만 (+ 장소 협의 수업이면 placeSt 'prop'·placeProp). st 는 wait→ok(수락) / wait→no(거절) /
                         ok→cancel(결제 안 된 채 기한이 지남)만
          · 보낸 배움님: 결제 전에만. st→'cancel'(취소),
                         일정(day·time·place·pk·memo)은 아직 수락 전(wait)일 때만,
@@ -193,8 +193,11 @@ service cloud.firestore {
       allow update: if member() && !changed().hasAny(payKeys()) && (
         // 받은 프렌드
         (resource.data.to == me()
-          && changed().hasOnly(['st', 'why', 'updated', 'fdone'])
+          && changed().hasOnly(['st', 'why', 'updated', 'fdone', 'placeSt', 'placeProp'])
           && optStr(newData(), 'why', 500)
+          && optStr(newData(), 'placeProp', 80)
+          // 장소 협의: '예약 후 장소 정하기'(pk 'talk')로 잡힌 수업에만 프렌드가 장소를 제안해요
+          && (!changed().hasAny(['placeSt', 'placeProp']) || (resource.data.get('pk', '') == 'talk' && newData().placeSt == 'prop'))
           && (newData().st == resource.data.st
             || (resource.data.st == 'wait' && newData().st in ['ok', 'no'])
             || (resource.data.st == 'ok' && newData().st == 'cancel' && !isPaid())))
@@ -208,6 +211,13 @@ service cloud.firestore {
           && (newData().st == resource.data.st
             || (resource.data.st in ['wait', 'ok'] && newData().st == 'cancel')
             || (resource.data.st == 'wait' && newData().st == 'ok' && newData().get('inst', false) == true && openSlot(newData()))))
+        ||
+        // 보낸 배움님: 장소 협의 (결제 뒤에도) — 프렌드가 제안한 장소를 좋다고 하거나(ok) 다시 부탁해요(again)
+        (resource.data.from == me() && resource.data.get('pk', '') == 'talk'
+          && changed().hasOnly(['placeSt', 'place', 'updated'])
+          && newData().placeSt in ['ok', 'again']
+          && optStr(newData(), 'place', 80)
+          && (newData().placeSt != 'ok' || newData().place == resource.data.get('placeProp', '')))
       );
 
       allow delete: if false;

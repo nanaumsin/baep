@@ -67,8 +67,8 @@ function netCounter(c) { const n = { fs: 0, worker: 0, urls: [] }; c.on('request
     if (hasId) { await p.fill('#sr-id', 'kakaonew1'); }
     if (await p.locator('#sr-name').count()) await p.fill('#sr-name', '새카카오');
     if (await p.locator('#sr-phone').count()) await p.fill('#sr-phone', '010-7777-8888');
-    await p.fill('#sr-q', '청명로 21'); await A(p, 'addr-search', 'sr'); await A(p, 'addr-pick', 'sr-0');
-    await A(p, 'agree', 'sr-all'); await A(p, 'sr-done'); await sleep(1500);
+    await L.addr(p, 'sr', '청명로 21');
+    await L.agreeAll(p, 'sr'); await A(p, 'sr-done'); await sleep(1500);
     s = await L.st(p); const su = (B.signups || []).find(x => x.provider === 'kakao');
     check('kakao signup via Bearer → home', s.screen === 'home' && s.me === 'kakao888' && su && !su.keys.includes('pw') && !!BE.get('baep_users/kakao:888'), { s, su, toast: await L.toastText(p) });
     check('kakao signup: no client baep_users/baep_social writes', !B.writes.some(w => /baep_users|baep_social/.test(w.path)));

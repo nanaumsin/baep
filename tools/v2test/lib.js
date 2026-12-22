@@ -27,5 +27,11 @@ async function shot(p, n) { await p.screenshot({ path: `/home/claude/shots/v2-${
 const st = p => p.evaluate(() => ({ screen: S.screen, me: S.me, ses: Object.assign({}, SES) }));
 async function toastText(p) { return p.evaluate(() => { const t = document.getElementById('toast'); return t.hidden ? '' : t.textContent; }); }
 async function until(p, fn, ms = 15000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { if (await p.evaluate(fn)) return true; } catch (e) {} await sleep(300); } return false; }
+/* 주소 검색 (12.21~): 시연 모드는 주소가 미리 채워져 있어서 '다시 검색'부터 눌러요. 결과 버튼은 kaddr-pick */
+async function addr(p, pfx, q) { await sleep(300); if (!(await p.locator('#' + pfx + '-q').count())) await A(p, 'addr-reset', pfx);
+  await p.fill('#' + pfx + '-q', q); await A(p, 'addr-search', pfx);
+  await p.waitForSelector(`[data-a="kaddr-pick"][data-v="${pfx}:0"]`, { timeout: 8000 }); await A(p, 'kaddr-pick', pfx + ':0'); }
+/* 약관 '모두 동의' (12.21~): 시연 모드는 미리 체크돼 있어서, 안 된 경우에만 눌러요 */
+async function agreeAll(p, pfx) { await sleep(300); const all = await p.evaluate(k => (k === 'sr' ? S.sr : S.tu).agree.every(Boolean), pfx); if (!all) await A(p, 'agree', pfx + '-all'); }
 const results = []; function check(name, cond, info) { results.push({ name, ok: !!cond, info }); console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || info === undefined ? '' : ' :: ' + JSON.stringify(info))); }
-module.exports = { until, skipCoach, start, stop, ctx, sleep, A, waitScreen, shot, st, toastText, check, results, errors, BE, ROOT };
+module.exports = { addr, agreeAll, until, skipCoach, start, stop, ctx, sleep, A, waitScreen, shot, st, toastText, check, results, errors, BE, ROOT };

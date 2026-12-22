@@ -5,8 +5,8 @@ async function signupMentee(p, id, pw, name, phone) {
   await A(p, 'spl-go'); await A(p, 'go', 'pick'); await A(p, 'join', 'mentee');
   await fill(p, '#sr-id', id); await fill(p, '#sr-pw', pw); await fill(p, '#sr-pw2', pw);
   await fill(p, '#sr-name', name); await fill(p, '#sr-phone', phone);
-  await fill(p, '#sr-q', '청명로 21'); await A(p, 'addr-search', 'sr'); await A(p, 'addr-pick', 'sr-0');
-  await A(p, 'agree', 'sr-all'); await A(p, 'sr-done');
+  await L.addr(p, 'sr', '청명로 21');
+  await L.agreeAll(p, 'sr'); await A(p, 'sr-done');
 }
 async function login(p, id, pw) { if (await p.evaluate(() => S.screen === 'splash')) await A(p, 'spl-go'); await fill(p, '#lg-id', id); await fill(p, '#lg-pw', pw); await A(p, 'login'); await sleep(700); }
 const lsDump = p => p.evaluate(() => JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)]))));
@@ -25,8 +25,8 @@ const lsDump = p => p.evaluate(() => JSON.stringify(Object.fromEntries(Object.ke
   check('signup: short password rejected client-side', /6자 이상/.test(await L.toastText(M1)), await L.toastText(M1));
   await fill(M1, '#sr-pw', 'secret1'); await fill(M1, '#sr-pw2', 'secret1');
   await fill(M1, '#sr-name', '김복순'); await fill(M1, '#sr-phone', '010-1111-2222');
-  await fill(M1, '#sr-q', '청명로 21'); await A(M1, 'addr-search', 'sr'); await A(M1, 'addr-pick', 'sr-0');
-  await A(M1, 'agree', 'sr-all'); await A(M1, 'sr-done'); await sleep(800);
+  await L.addr(M1, 'sr', '청명로 21');
+  await L.agreeAll(M1, 'sr'); await A(M1, 'sr-done'); await sleep(800);
   let s = await L.st(M1);
   check('mentee signup → home as kimbok (server session)', s.screen === 'home' && s.me === 'kimbok' && s.ses.acct === 'kimbok' && s.ses.role === 'mentee', s);
   const acc = BE.get('baep_accounts/kimbok');
@@ -60,13 +60,13 @@ const lsDump = p => p.evaluate(() => JSON.stringify(Object.fromEntries(Object.ke
   await fill(F1, '#tu-name', '김민지'); await fill(F1, '#tu-school', '경희대학교'); await fill(F1, '#tu-major', '산업경영공학과');
   await A(F1, 'tu-next1'); await sleep(500);
   check('friend signup step 2 (id available)', (await L.st(F1)).screen === 'tsign2', await L.toastText(F1));
-  await fill(F1, '#tu-q', '청명로 21'); await A(F1, 'addr-search', 'tu'); await A(F1, 'addr-pick', 'tu-0');
+  await L.addr(F1, 'tu', '청명로 21');
   for (const w of ['월', '화', '수', '목', '금', '일']) await A(F1, 'tu-wd', w);
   await fill(F1, '#tu-intro', '천천히 알려드릴게요 <b>굵게</b>');
   await A(F1, 'tu-next2');
+  if (!(await F1.locator('#tu-phone').count())) await A(F1, 'tu-phone-change');   // 시연 모드: 기본 번호가 이미 인증돼 있어요
   await fill(F1, '#tu-phone', '010-3333-4444'); await A(F1, 'tu-code'); await fill(F1, '#tu-code', '123456'); await A(F1, 'tu-verify');
-  await F1.setInputFiles('#tu-crime', '/home/claude/baep/tools/v2test/tiny.png'); await sleep(300);
-  await fill(F1, '#tu-acct', '12345678901'); await A(F1, 'agree', 'tu-all');
+  await fill(F1, '#tu-acct', '12345678901'); await L.agreeAll(F1, 'tu');
   await shot(F1, '04-friend-step3');
   await A(F1, 'tu-submit'); await sleep(1000); s = await L.st(F1);
   check('friend signup → tpending', s.screen === 'tpending' && s.me === 'minji01', s);
@@ -110,7 +110,10 @@ const lsDump = p => p.evaluate(() => JSON.stringify(Object.fromEntries(Object.ke
   await sleep(1200); await A(F1, 't-tab', 'thome'); await sleep(800);
   const rid = rq[1].rid;
   await shot(F1, '10-friend-request');
-  await A(F1, 't-accept', 'db-' + rid); await sleep(800);
+  await A(F1, 't-accept', 'db-' + rid);
+  // 12.21~: 원하는 날짜 요청은 '이 시간에 다른 일정이 없어요' 확인 뒤 수락해요
+  check('friend accept asks to confirm the date first', await F1.locator('.fb-acc [data-a="acc-ok"][disabled]').count() === 1);
+  await A(F1, 'acc-check'); await A(F1, 'acc-ok'); await sleep(800);
   check('friend accept → st ok', BE.get('baep_requests/' + rid).st === 'ok');
 
   /* ---------- 8. 결제 (토스 → ?toss=ok → 서버 승인 → paid) ---------- */

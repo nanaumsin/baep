@@ -28,8 +28,8 @@ if(typeof S==='undefined'||typeof SC==='undefined'||typeof A==='undefined'||type
    0. 설정 — 숫자·문구는 여기서만 바꾸면 돼요
    ===================================================================== */
 const CFG={
- PRICE_PER_HOUR:30000,      // 시간당 1인 참가비 (원)
- HOURS:2,                   // 나들이 한 번 시간 (시간) → 1인 60,000원
+ PRICE_PER_PERSON:30000,    // 1인 참가비 (원) · 나들이 한 번 (2시간) 기준. 서버 worker.js 의 OUTING_PRICE 와 같아야 해요
+ HOURS:2,                   // 나들이 한 번 시간 (시간)
  SENIORS_PER_FRIEND:2,      // 프렌드 1명이 맡는 배움님 최대 수
  MAX_PER_TEAM:4,            // 한 팀(나들이 1회) 배움님 최대 수 → 프렌드 2명
  COMPANION_PAYS:true,       // 동반 신청한 분 참가비도 신청자가 같이 결제 (1인 요금 × 인원)
@@ -42,7 +42,7 @@ const CFG={
  /* 준비 수업은 '추천'만 해요. 1:1 수업을 안 들었어도 나들이 신청은 막지 않아요 */
  REC_TEXT:'이번 나들이에서는 직접 택시를 부르고 키오스크로 주문해요. 사용법이 낯설다면, 개인 수업에서 천천히 연습한 뒤 참여하시는 걸 추천해요.'
 };
-const PRICE=CFG.PRICE_PER_HOUR*CFG.HOURS;
+const PRICE=CFG.PRICE_PER_PERSON;
 
 /* 나들이 일정 (시연용 · 수원 영통). date는 ND(연,월-1,일) — 12월은 11
    pk: 지도에 핀을 찍을 장소(index.html의 PL 키), teams: 이 날 여는 팀 수(팀마다 배움님 최대 4명) */
@@ -435,7 +435,7 @@ if(typeof ICONS!=='undefined'){if(!ICONS.users)ICONS.users='M9 11a3.5 3.5 0 1 0 
    4. 화면 조각
    ===================================================================== */
 const kwChips=o=>`<div class="o-kws">${o.topics.map(k=>`<button class="o-kw" data-a="o-chip" data-v="${k}" aria-label="${KW[k]} 개인 수업 알아보기">${I(TOPICS[k]?TOPICS[k].i:'light')}${KW[k]} <i>›</i></button>`).join('')}</div>`;
-const prepBadge=(long)=>`<div class="o-prep">${I('light')}<span><b>준비수업 필요</b>${long?'나들이 전에 관련 1:1 개인 수업을 한 번 들으면 훨씬 편해요. 꼭 들어야 하는 건 아니에요 — 위 키워드를 누르면 그 수업을 바로 찾아볼 수 있어요.':'관련 1:1 수업을 먼저 들으면 좋아요 (추천)'}</span></div>`;
+const prepBadge=(long)=>`<div class="o-prep">${I('light')}<span><b>준비수업 필요</b>${long?'나들이 전에 관련 1:1 개인 수업을 한 번 들으면 훨씬 편해요. 꼭 들어야 하는 건 아니에요.':'관련 1:1 수업을 먼저 들으면 좋아요 (추천)'}</span></div>`;
 const seatPill=o=>{const l=left(o);return `<span class="o-seat${l===0?' full':l<=2?' few':''}">${l?`남은 자리 ${l}`:'마감'}</span>`};
 const selfPay=()=>`<div class="o-self">${I('won')}<span>${CFG.SELF_PAY}<br><small style="font-weight:600">참가비에는 프렌드 ${CFG.HOURS}시간 동행만 들어 있어요</small></span></div>`;
 const lvPill=s=>`<span class="o-lvp ${lvCls(s)}">${lvName(s)} · ${s}/6</span>`;
@@ -467,7 +467,6 @@ SC.o_list=()=>{const a=myApp();
   ${prepBadge(false)}
   <div class="o-foot"><span class="price tabnum">1인 ${won(PRICE)} <small>· ${CFG.HOURS}시간</small></span><button class="btn y sm" data-a="o-open" data-v="${o.id}">자세히 보기</button></div>
  </article>`}).join('')}
- <p class="small muted" style="margin:0;text-align:center">파란 키워드를 누르면 그 내용을 먼저 1:1로 배울 수 있는<br>개인 수업을 찾아드려요</p>
  </main>`};
 
 /* 나들이 소개 */
@@ -497,8 +496,7 @@ SC.o_detail=()=>{const o=OB(O().cur);const a=myApp();const mine=a&&a.oid===o.id;
  </div>
  <div class="sec">${I('won')}참가비</div>
  <div class="card o-price tabnum">
-  <div class="row"><span>1인 · 시간당</span><b>${won(CFG.PRICE_PER_HOUR)}</b></div>
-  <div class="row"><span>나들이 시간</span><b>× ${CFG.HOURS}시간</b></div>
+  <div class="row"><span>나들이 시간</span><b>${CFG.HOURS}시간</b></div>
   <div class="row tot"><span>1인 참가비</span><span>${won(PRICE)}</span></div>
   ${selfPay()}
  </div>
@@ -538,10 +536,10 @@ SC.o_comp=()=>{const f=O().f;if(!f)return SC.o_detail();const o=OB(f.oid);const 
 
 /* ③ 결제 */
 SC.o_pay=()=>{const f=O().f;if(!f)return SC.o_detail();const o=OB(f.oid);const n=CFG.COMPANION_PAYS?people(f):1;const amt=PRICE*n;
- const childOk=S.sr.byChild&&DEMO_MODE&&!OUT.remote;const kid=childOk&&f.payer==='child';const methods=['카카오페이','토스페이','카카오뱅크','신용·체크카드'];
+ const childOk=false;   /* 피드백: '누가 결제할까요?' 단계 삭제 — 신청한 사람이 바로 결제해요 */const kid=childOk&&f.payer==='child';const methods=['카카오페이','토스페이','카카오뱅크','신용·체크카드'];
  const sum=`<div class="card sum o-sum"><div><dt>나들이</dt><dd>${o.title}</dd></div><div><dt>일시</dt><dd>${mdw(o.date)} ${range(o.start,CFG.HOURS*60)}</dd></div><div><dt>모이는 곳</dt><dd>${o.place}</dd></div>
   <div><dt>참가 인원</dt><dd>배움님 ${esc(S.sr.name)}${f.comp?` + ${esc(f.cname)}(${f.crel})`:''} · ${people(f)}명</dd></div>
-  <div><dt>참가비</dt><dd class="tabnum">${won(CFG.PRICE_PER_HOUR)} × ${CFG.HOURS}시간${n>1?` × ${n}명`:''}</dd></div>
+  <div><dt>참가비</dt><dd class="tabnum">1인 ${won(PRICE)}${n>1?` × ${n}명`:''}</dd></div>
   <div style="border-top:1px solid var(--line);padding-top:.5em"><dt>결제할 금액</dt><dd class="tabnum" style="font-size:1.25em">${won(amt)}</dd></div></div>`;
  const seg=childOk?`<div class="sec">누가 결제할까요?</div><div class="seg"><button class="${kid?'':'on'}" data-a="o-payer" data-v="self">제가 할게요</button><button class="${kid?'on':''}" data-a="o-payer" data-v="child">자녀에게 부탁</button></div>`:'';
  let body,foot;
@@ -724,7 +722,8 @@ if(typeof AD_VIEW!=='undefined')AD_VIEW.outing=()=>{const oid=O().adEv||'o1';con
 /* =====================================================================
    7. 동작
    ===================================================================== */
-const startForm=oid=>{O().f={oid,lv:{kiosk:null,taxi:null,kakao:null},comp:false,cname:'',cph:'',crel:'배우자',payer:S.sr.byChild?S.payer:'self',childSent:false};O().ck=null};
+/* 시연 모드: 이름을 뺀 나머지는 기본값을 미리 채워요 (직접 바꿀 수 있어요) */
+const startForm=oid=>{const d=DEMO_MODE;O().f={oid,lv:d?{kiosk:'help',taxi:'new',kakao:'help'}:{kiosk:null,taxi:null,kakao:null},comp:false,cname:'',cph:d?'010-3456-7890':'',crel:'배우자',payer:'self',childSent:false};O().ck=null};
 const goPrep=topics=>{O().prep=topics.slice();S.sr.topics=topics.slice();O().sheet=null;go('topic')};
 Object.assign(A,{
  'o-list':()=>{O().sheet=null;go('o_list')},

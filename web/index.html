@@ -859,7 +859,7 @@ const SAFE=s=>String(s).replace(/[<>"'`&]/g,c=>({'<':'‹','>':'›','"':'”',"
 const safeDeep=o=>Array.isArray(o)?o.map(safeDeep):o&&typeof o==='object'?Object.fromEntries(Object.entries(o).map(([k,v])=>[k,safeDeep(v)])):typeof o==='string'?SAFE(o):o;
 const HHMM=/^\d{2}:\d{2}$/;
 const safeReq=d=>{d=safeDeep(d||{});d.dur=[60,90].includes(+d.dur)?+d.dur:60;d.day=+d.day||0;d.time=HHMM.test(d.time||'')?d.time:'10:00';
- d.topics=(Array.isArray(d.topics)?d.topics:[]).filter(k=>typeof TOPICS!=='undefined'&&TOPICS[k]);if(!d.topics.length)d.topics=['taxi'];d.dist=+d.dist||0;d.age=+d.age||'';d.amount=+d.amount||0;return d};
+ d.topics=(Array.isArray(d.topics)?d.topics:[]).filter(k=>typeof TOPICS!=='undefined'&&TOPICS[k]);if(!d.topics.length)d.topics=['taxi'];d.dist=+d.dist||0;d.age=+d.age||'';d.amount=+d.amount||0;d.pair=d.pair===true||d.amount>(DUR[d.dur]||DUR[60]).p;return d};   /* 2:1 수업은 금액으로도 알아봐요 */
 /* 예전 버전이 이 폰에 남긴 계정 사본(비밀번호 해시 포함)·간편로그인 연결 정보는 지워요 */
 try{Object.keys(localStorage).forEach(k=>{if(k.startsWith('baep_social_'))lsd(k);else if(k.startsWith('baep3_acc_')){const v=lsg(k)||'';if(/"pw2?"\s*:/.test(v))lsd(k)}})}catch(e){}
 
@@ -1046,7 +1046,12 @@ async function restoreSession(){if(!NET)return false;const fb=await within(fbRea
  if(ADMIN_APP){enterAdmin(c.acct);return true}
  const ok=await enterAccount(c.acct,c.role,{quiet:true});if(!ok)Object.assign(SES,{acct:null,role:null});return ok}
 const SAVE_FAIL='저장소에 저장하지 못했어요. 이 화면을 닫으면 계정이 사라질 수 있어요';
-const DUR={60:{l:'1시간',p:20000,pay:18000},90:{l:'1시간 30분',p:25000,pay:22500}};
+const DUR={60:{l:'1시간',p:20000,pay:17000},90:{l:'1시간 30분',p:25000,pay:21250}};   /* pay = 수업료에서 수수료 15%를 뺀 금액 */
+/* 2:1 수업 (배움님 두 분이 함께 · 배프 v2) — 서버 worker.js LESSON_AMOUNTS · firestore.rules 금액표와 같아요 */
+const DUR2={60:{p:30000,pay:25500},90:{p:40000,pay:34000}};
+const feeOf=(d,pair)=>((pair?DUR2:DUR)[d]||(pair?DUR2:DUR)[60]).p;
+const payOf=(d,pair)=>((pair?DUR2:DUR)[d]||(pair?DUR2:DUR)[60]).pay;
+const durL=(d,pair)=>((DUR[d]||DUR[60]).l)+(pair?' · 2:1 수업':'');
 const endT=(t,m)=>{const[h,mm]=t.split(':').map(Number);const e=h*60+mm+ +m;return String(Math.floor(e/60)).padStart(2,'0')+':'+String(e%60).padStart(2,'0')};
 const range=(t,m)=>`${t}~${endT(t,m)}`;
 const _tStub={};   /* 아직 목록을 못 받아온(또는 승인이 풀린) 진짜 프렌드 — 화면이 깨지지 않게 이름만 있는 임시 카드 */
@@ -1095,8 +1100,8 @@ const addrSearch=q=>{q=(q||'').replace(/\s+/g,'');if(!q)return[];return ROADS.ma
 const addrFields=(p,o,label)=>{const q=(S.aq&&S.aq[p])||'';const res=S.ares&&S.ares[p];
  return `<div class="fld"><span>${label} <b class="req-star">*</b></span>
  ${o.road?`<div class="addr-pick"><div><b>${o.road}</b><small>지번 ${o.jibun}</small></div><button class="chip" data-a="addr-reset" data-v="${p}">다시 검색</button></div>`:`
- <div class="asearch"><input id="${p}-q" value="${q}" placeholder="도로명, 건물명, 동 이름으로 검색" enterkeyhint="search"><button class="btn b" data-a="addr-search" data-v="${p}">검색</button></div>
- ${res?(res.length?`<div class="ares">${res.map(([r,i])=>`<button data-a="addr-pick" data-v="${p}-${i}"><b>${r[0]}</b><small>지번 ${r[1]} · ${r[2]}</small></button>`).join('')}</div>`:`<p class="small muted" style="margin:0">검색 결과가 없어요. 도로명이나 동 이름으로 다시 찾아보세요.</p>`):''}`}
+ <div class="asearch"><input id="${p}-q" value="${q}" placeholder="동 이름, 도로명, 아파트 이름 (예: 서천)" enterkeyhint="search" autocomplete="off"><button class="btn b" data-a="addr-search" data-v="${p}">검색</button></div>
+ <div id="${p}-ares">${typeof addrResHTML==='function'?addrResHTML(p):(res?(res.length?`<div class="ares">${res.map(([r,i])=>`<button data-a="addr-pick" data-v="${p}-${i}"><b>${r[0]}</b><small>지번 ${r[1]} · ${r[2]}</small></button>`).join('')}</div>`:`<p class="small muted" style="margin:0">검색 결과가 없어요. 도로명이나 동 이름으로 다시 찾아보세요.</p>`):'')}</div>`}
  ${o.road?`<label class="addr-apt"><small>상세주소 (동·호수)</small><input id="${p}-apt" value="${o.apt||''}" placeholder="예) 401동 1203호"></label>`:''}
  </div>`};
 const setHome=()=>{const d=DONGS[S.sr.dong]||DONGS['영통동'];Object.assign(PL.home,P('우리집',S.sr.area,d[0],d[1],'home'))};
@@ -1121,8 +1126,8 @@ const init0=()=>({
  dur:60,paid:false,sms:{ph:'010-2345-6789',sent:false},payer:'self',method:'카카오페이',childSent:false,childPaid:false,
  booking:null,
  skills:{
-  taxi:{score:35,steps:{search:false,car:false,call:false,board:false,pay:false},last:'10월 31일 수업'},
-  kiosk:{score:20,steps:{where:false,menu:false,option:false,cart:false,pay:false},last:'아직 연습 전'}
+  taxi:{score:0,steps:{search:false,car:false,call:false,board:false,pay:false},last:'아직 연습 전'},
+  kiosk:{score:0,steps:{where:false,menu:false,option:false,cart:false,pay:false},last:'아직 연습 전'}
  },
  note:null,tx:null,k:null,
  rv:{stars:0,tags:[],done:false},login:{id:'',err:''},me:null,history:[],bphase:null,rvT:'booking',
@@ -1167,7 +1172,7 @@ function noti(title,body){const n=document.getElementById('noti');n.innerHTML=`<
  S.notis.push({id:Date.now()+Math.random(),ic:/결제/.test(title)?'card':/택시/.test(title)?'taxi':'bell',t:title,b:body,time:'방금',go:S.booking?'home':null,read:false});if(['home','practice','mine','list'].includes(S.screen))render()}
 function speak(t){if(!S.voice||!t)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='ko-KR';u.rate=.9;speechSynthesis.speak(u)}catch(e){}}
 
-function mapSVG(o={}){
+function mapSVG(o={}){if(o.meet&&!PL[o.meet])o={...o,meet:'home'};   /* 장소를 아직 정하는 중(talk)이면 우리 집 근처를 보여 줘요 */
  const g=[],line=(pts,w,c,extra='')=>`<polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
  g.push(`<rect x="-200" y="-200" width="760" height="806" fill="#EEF0E8"/>`);
  // 녹지·물
@@ -1298,7 +1303,7 @@ return hdr('회원가입',{right:bigBtn()})+`<main class="body">
  <div class="fld"><span>누가 배우시나요? <b class="req-star">*</b></span><div class="seg"><button class="${s.byChild?'':'on'}" data-a="sr-who" data-v="self">제가 배워요</button><button class="${s.byChild?'on':''}" data-a="sr-who" data-v="child">부모님 대신 신청</button></div></div>
  <label class="fld"><span>${P} 이름 <b class="req-star">*</b></span><input id="sr-name" value="${esc(s.name)}" autocomplete="name"></label>
  <label class="fld"><span>${P} 휴대폰 <b class="req-star">*</b> <small style="font-weight:600;color:var(--ink-3)">예약 문자를 받을 번호예요</small></span><input id="sr-phone" inputmode="tel" value="${s.phone}" placeholder="010-0000-0000"></label>
- <div class="fld"><span>${P} 나이 <b class="req-star">*</b> <small style="font-weight:600;color:var(--ink-3)">숫자를 눌러 직접 적어도 돼요</small></span><div class="stepper"><button data-a="age" data-v="-1" aria-label="한 살 줄이기">−</button><label class="age-in"><input id="sr-age" inputmode="numeric" maxlength="3" value="${s.age}" aria-label="나이">세</label><button data-a="age" data-v="1" aria-label="한 살 늘리기">+</button></div></div>
+ <div class="fld"><span>${P} 나이 <b class="req-star">*</b></span><div class="stepper"><button data-a="age" data-v="-1" aria-label="한 살 줄이기">−</button><label class="age-in"><input id="sr-age" inputmode="numeric" maxlength="3" value="${s.age}" aria-label="나이">세</label><button data-a="age" data-v="1" aria-label="한 살 늘리기">+</button></div></div>
  ${addrFields('sr',s,'사는 곳 주소')}
  ${s.byChild?`<label class="fld"><span>신청하는 분(자녀) 휴대폰 <b class="req-star">*</b> <small style="font-weight:600;color:var(--ink-3)">결제·예약 알림을 같이 받아요</small></span><input id="sr-cphone" inputmode="tel" value="${s.cphone}" placeholder="010-0000-0000"></label>`:''}
  <div class="fld"><span>약관 동의</span><div class="agree">
@@ -1338,7 +1343,7 @@ SC.detail=()=>{const t=tutor(S.tid);const ds=S.day?t.slots:[];const full=(S.day&
  return hdr('프렌드 소개')+`<main class="body">
  <div class="prof"><span class="av lg" style="background:${t.color}">${t.name[0]}</span><div><h2>${t.name} 프렌드</h2><div class="muted small">${t.school} ${t.major}<br>${t.age}세 · ${t.gender} · 우리집에서 ${tdist(t).toFixed(1)}km<br>활동 반경 ${t.rad}km 안에 우리 집이 있어요</div><div class="stars">★ ${t.rating.toFixed(1)} <span class="muted small">후기 ${t.reviews}개</span></div><div class="price tabnum" style="margin-top:.2em">1시간 ${won(DUR[60].p)} · 1시간 30분 ${won(DUR[90].p)}</div></div></div>
  <div class="tc-intro">${t.intro}</div>
- <div class="card trust"><div>${I('shield')}재학증명서 확인 완료</div><div>${I('shield')}휴대폰 본인인증 완료</div><div>${I('shield')}범죄경력회보서 제출 완료</div></div>
+ <div class="card trust"><div>${I('shield')}재학증명서 확인 완료</div><div>${I('shield')}휴대폰 본인인증 완료</div></div>
  <div class="sec">이런 프렌드예요</div>
  <div class="chips">${t.tags.map(x=>`<span class="chip">${x}</span>`).join('')}</div>
  <div class="sec">후기</div>
@@ -1347,14 +1352,14 @@ SC.detail=()=>{const t=tutor(S.tid);const ds=S.day?t.slots:[];const full=(S.day&
  <div class="card">${cal(t,S.day,'day')}</div>
  ${S.day?`<div class="sec">${mdw(S.day)} 가능한 시간</div><div class="slots">${ds.map(s=>`<button class="slot${S.slot===s?' on':''}" data-a="slot" data-v="${s}" ${full.includes(s)?'disabled':''}>${s}</button>`).join('')}</div>`:''}
  ${S.slot?`<div class="sec">${I('cal')}수업 시간을 골라주세요</div>
- <div class="durs">${[60,90].map(m=>`<button class="dur${S.dur==m?' on':''}" data-a="dur" data-v="${m}" aria-pressed="${S.dur==m}"><b>${DUR[m].l}</b><span class="tabnum">${won(DUR[m].p)}</span><small class="tabnum">${range(S.slot,m)}</small>${m===90?'<em>천천히 여러 번</em>':''}</button>`).join('')}</div>`:''}
- </main><footer class="cta"><button class="btn y" data-a="go" data-v="place" ${S.slot?'':'disabled'}>${S.slot?`${when(S.day,S.slot)} · ${DUR[S.dur].l} 예약하기`:'날짜와 시간을 골라주세요'}</button></footer>`};
+ <div class="durs">${[60,90].map(m=>`<button class="dur${S.dur==m?' on':''}" data-a="dur" data-v="${m}" aria-pressed="${S.dur==m}"><b>${DUR[m].l}</b><span class="tabnum">${won(feeOf(m,S.pair))}</span><small class="tabnum">${range(S.slot,m)}</small>${m===90?'<em>천천히 여러 번</em>':''}</button>`).join('')}</div>`:''}
+ </main><footer class="cta"><button class="btn y" data-a="go" data-v="place" ${S.slot?'':'disabled'}>${S.slot?`${when(S.day,S.slot)} · ${durL(S.dur,S.pair)} 예약하기`:'날짜와 시간을 골라주세요'}</button></footer>`};
 
 const PLACES=[
  {k:'home',t:'우리 집으로 와주세요',d:'평소 쓰시는 휴대폰으로 배우기 좋아요',i:'home'},
- {k:'cafe',t:'영통역 앞 카페 (키오스크 있음)',d:'진짜 키오스크 앞에서 같이 주문해 봐요',i:'cup'}
+ {k:'talk',t:'예약 후 프렌드와 장소 정하기',d:'예약이 잡히면 프렌드가 만날 곳을 제안해요. 배움님이 좋다고 하면 정해져요',i:'msg'}
 ];
-const plT=k=>{const p=PLACES.find(x=>x.k===k);return p?p.t:(k==='ytst'?'영통역 1번 출구 앞':'')};
+const plT=k=>{if(k==='talk'){const n=(typeof placeTalkName==='function')?placeTalkName():'';return n||'장소 정하는 중 (프렌드가 제안해요)'}if(k==='cafe')return '영통역 앞 카페';const p=PLACES.find(x=>x.k===k);return p?p.t:(k==='ytst'?'영통역 1번 출구 앞':'')};
 SC.place=()=>hdr('만날 곳')+`<main class="body">
  <h2 class="q">어디서 만날까요?</h2><p class="sub">프렌드가 그곳으로 찾아가요</p>
  ${PLACES.map(p=>`<button class="opt${S.place===p.k?' on':''}" data-a="place" data-v="${p.k}"><span class="oi">${I(p.i)}</span><span><b>${p.t}${p.badge?`<em class="badge" style="font-style:normal">${p.badge}</em>`:''}</b><small>${p.d}</small></span></button>`).join('')}
@@ -1371,21 +1376,21 @@ SC.wait=()=>{const t=tutor(S.tid);
 
 SC.pay=()=>{const t=tutor(S.tid);const methods=['카카오페이','토스페이','카카오뱅크','신용·체크카드'];
  return hdr('결제')+`<main class="body">
- <div class="card sum"><div><dt>프렌드</dt><dd>${t.name} (${t.school})</dd></div><div><dt>일시</dt><dd>${when(S.day,range(S.slot,S.dur))}</dd></div><div><dt>수업 시간</dt><dd>${DUR[S.dur].l}</dd></div><div><dt>장소</dt><dd>${plT(S.place)}</dd></div><div style="border-top:1px solid var(--line);padding-top:.5em"><dt>수업료</dt><dd class="tabnum" style="font-size:1.25em">${won(DUR[S.dur].p)}</dd></div></div>
+ <div class="card sum"><div><dt>프렌드</dt><dd>${t.name} (${t.school})</dd></div><div><dt>일시</dt><dd>${when(S.day,range(S.slot,S.dur))}</dd></div><div><dt>수업 시간</dt><dd>${durL(S.dur,S.pair)}</dd></div><div><dt>장소</dt><dd>${plT(S.place)}</dd></div><div style="border-top:1px solid var(--line);padding-top:.5em"><dt>수업료</dt><dd class="tabnum" style="font-size:1.25em">${won(feeOf(S.dur,S.pair))}</dd></div></div>
  <div class="sec">결제 방법</div>${methods.map(m=>`<button class="opt${S.method===m?' on':''}" data-a="method" data-v="${m}"><span class="oi">${I(m.includes('카드')?'card':'won')}</span><span><b>${m}</b></span></button>`).join('')}
- </main><footer class="cta"><button class="btn y" data-a="pay">${won(DUR[S.dur].p)} 결제하기</button></footer>`};
+ </main><footer class="cta"><button class="btn y" data-a="pay">${won(feeOf(S.dur,S.pair))} 결제하기</button></footer>`};
 
 SC.done=()=>{const b=S.booking;const t=tutor(b.tid);const p={t:plT(b.place)};
  return hdr('예약 확정',{noBack:true})+`<main class="body">
  <div class="result-hd"><div class="okmark">${I('check')}</div><h2 class="q">수업이 확정됐어요</h2></div>
  <div class="card" style="display:flex;flex-direction:column;gap:.7em">
   <div class="big-when">${when(b.day,range(b.slot,b.dur||60))}</div>
-  <div style="display:flex;align-items:center;gap:.6em"><span class="av" style="background:${t.color};width:2.4em;height:2.4em;font-size:1em">${t.name[0]}</span><div><b>${t.name} 프렌드</b><div class="small muted">${t.school} · ${DUR[b.dur||60].l}</div></div></div>
+  <div style="display:flex;align-items:center;gap:.6em"><span class="av" style="background:${t.color};width:2.4em;height:2.4em;font-size:1em">${t.name[0]}</span><div><b>${t.name} 프렌드</b><div class="small muted">${t.school} · ${durL(b.dur||60,b.pair)}</div></div></div>
   <div style="display:flex;gap:.4em;align-items:center;font-weight:700">${I('pin')}${p.t}</div>
   <div class="mapbox">${mapSVG({meet:b.place})}</div>
  </div>
  <div class="card smscard"><b>${I('msg')} ${S.sr.byChild||S.payer==='child'?'부모님께':'배움님께'} 문자로 보내드려요</b>
-  <p class="small muted" style="margin:0">예약 장소와 시간, 그리고 혼자 연습 화면 링크를 문자로 보내요. 앱을 못 여셔도 문자만 누르면 돼요.</p>
+  <p class="small muted" style="margin:0">예약 장소와 시간, 그리고 혼자 연습 화면 링크를 문자로 보내요.</p>
   ${S.sms.sent?`<div class="sms-ok">${I('check')}<span><b>${S.sms.ph}</b>(으)로 보냈어요</span></div><div class="row2"><button class="btn ghost sm" data-a="sms-edit">번호 바꾸기</button><button class="btn b sm" data-a="go" data-v="sms">받은 문자 보기</button></div>`
   :`<div class="row"><input id="sms-ph" inputmode="tel" value="${S.sms.ph}" aria-label="받을 휴대폰 번호" style="font:inherit;flex:1;min-width:0;padding:.7em .85em;border:1.5px solid var(--line);border-radius:14px;background:var(--paper);color:var(--ink)"><button class="mini" data-a="sms-send" style="background:var(--blue);color:#fff">문자 보내기</button></div>`}
  </div>
@@ -1411,12 +1416,12 @@ SC.notis=()=>{const list=S.notis.slice().reverse();const html=topbar()+`<main cl
  ${list.length?list.map(n=>`<button class="nt${n.read?'':' new'}" data-a="nt-open" data-v="${n.id}"><span class="nt-ic">${I(n.ic)}</span><div><b>${n.t}</b><p>${n.b}</p><small>${n.time}</small></div>${n.read?'':'<span class="nt-dot"></span>'}</button>`).join(''):'<div class="empty">아직 알림이 없어요</div>'}
  </main>`;S.notis.forEach(n=>n.read=true);return html};
 
-SC.sms=()=>{const b=S.booking||{tid:'t1',day:TODAYN+4,slot:'14:00',place:'cafe',dur:60};const t=tutor(b.tid);const p={t:plT(b.place)};
+SC.sms=()=>{const b=S.booking||{tid:'t1',day:TODAYN+4,slot:'14:00',place:'home',dur:60};const t=tutor(b.tid);const p={t:plT(b.place)};
  return hdr('문자 메시지')+`<main class="body sms">
  <div class="sms-from"><span class="sms-av">${LOGO(30)}</span><div><b>배프</b><small>1588-0000 · 오늘</small></div></div>
  <div class="sms-note">${S.sms.ph}(으)로 보낸 문자예요</div>
  <div class="bubble">[배프] ${S.sr.name} 님, 수업이 확정됐어요.
-<br><br>■ 일시: ${when(b.day,range(b.slot,b.dur||60))} (${DUR[b.dur||60].l})
+<br><br>■ 일시: ${when(b.day,range(b.slot,b.dur||60))} (${durL(b.dur||60,b.pair)})
 <br>■ 장소: ${p.t}
 <br>■ 프렌드: ${t.name} (${t.school})
 <br><br>지도 보기
@@ -1424,7 +1429,6 @@ SC.sms=()=>{const b=S.booking||{tid:'t1',day:TODAYN+4,slot:'14:00',place:'cafe',
 <br><br>수업 전에 혼자 연습해 보세요. 진짜로 호출·결제되지 않아요.
 <br><a class="sms-link" href="${PRAC_URL.taxi}" target="_blank" rel="noopener">baepu-team.github.io/kimhyoeun-redesign</a></div>
  <div class="bubble">[배프] 수업 1시간 전과 30분 전에 한 번 더 알려드릴게요. 문의 1588-0000</div>
- <p class="small muted" style="text-align:center;margin:0">파란 연습 링크를 누르면 앱이 없어도 택시 연습 화면이 새 창으로 열려요</p>
  </main>`};
 const reqCard=()=>{const r=S.req;if(!r)return'';const t=tutor(r.tid);
  if(r.st==='wait')return `<button class="rq wait" data-a="req-open"><span class="rq-st"><i class="dot"></i>예약 요청 · 확인 중</span><b>${t.name} 프렌드가<br>확인하고 있어요</b><span class="rq-when">${when(r.day,r.slot)} · ${plT(r.place)}</span><span class="rq-go">수락되면 알림과 문자로 알려드려요 ›</span></button>${reqNote()}`;
@@ -1434,7 +1438,7 @@ const reqNote=()=>{const r=S.req;if(!r||r.st!=='wait')return'';const t=tutor(r.t
  if(r.remote||!DEMO_MODE)return `<p class="small muted" style="margin:0">프렌드가 확인하면 알림으로 바로 알려드려요</p>`;
  return `<p class="small muted" style="margin:0">${r.to==='friend'?'시연: 프렌드 계정 <b>fr01</b>로 로그인하면 이 요청을 받아 수락할 수 있어요':r.to?`시연: ${esc(t.name)} 프렌드 계정으로 로그인하면 이 요청을 받아 수락할 수 있어요`:'시연용 프렌드라 실제로 받는 사람이 없어요. 아래 시연 버튼을 눌러 주세요'}</p>`};
 const hstate=()=>S.req?S.req.st:S.booking?(S.bphase||'before'):S.history.length?'week':'first';
-const pct=k=>S.skills[k]?S.skills[k].score:40;
+const pct=k=>S.skills[k]?S.skills[k].score:0;
 const PRAC_URL={taxi:'taxi.html',kiosk:'https://baep-cafe-practice-1115.seungjunhong.chatgpt.site'};
 const pracLink=(k,cls,inner,open)=>open&&k==='taxi'?`<button class="${cls}" data-a="practice" data-v="taxi-m">${inner.replace(' ↗','')}</button>`:open?`<a class="${cls}" href="${PRAC_URL[k]}" target="_blank" rel="noopener">${inner}</a>`:`<button class="${cls}" data-a="prac-locked">${inner}</button>`;
 /* 홈 연습 타일: 배울 것으로 고른 주제 2개를 먼저 보여주고, 나머지는 "혼자 연습" 탭에서 (앱 안에서 열림) */
@@ -1491,7 +1495,7 @@ SC.home=()=>{const st=hstate();const b=S.booking;const t=b&&tutor(b.tid);const p
 SC.past=()=>hdr('지난 수업')+`<main class="body">
  <p class="sub" style="margin:0">최근 수업부터 보여드려요</p>
  ${S.history.length?S.history.map((h,i)=>{const t=tutor(h.tid);return `<div class="card past">
-  <div class="ps-top"><span class="av" style="background:${t.color}">${t.name[0]}</span><div><b>${h.date}</b><small>${t.name} 프렌드 · ${DUR[h.dur||60].l}</small></div>${h.reviewed?'<span class="st done">후기 남김 ✓</span>':'<span class="st wait">후기 전</span>'}</div>
+  <div class="ps-top"><span class="av" style="background:${t.color}">${t.name[0]}</span><div><b>${h.date}</b><small>${t.name} 프렌드 · ${durL(h.dur||60,h.pair)}</small></div>${h.reviewed?'<span class="st done">후기 남김 ✓</span>':'<span class="st wait">후기 전</span>'}</div>
   <div style="display:flex;flex-direction:column;gap:.4em">${h.topics.map(k=>`<div class="mt-row"><span>${TOPICS[k].t}</span><span class="mt-bar"><i style="width:${pct(k)}%"></i></span><em class="tabnum">${pct(k)}%</em></div>`).join('')}</div>
   ${h.reviewed?'':`<button class="btn y sm" data-a="rv-past" data-v="${i}">${I('star')} 후기 남기기</button>`}
   ${h.open&&h.note?`<div class="memo"><p>${esc(h.note.text)}</p><p class="small"><b>다음 수업 계획:</b> ${esc(h.note.next)}</p></div>`:''}
@@ -1503,7 +1507,6 @@ SC.past=()=>hdr('지난 수업')+`<main class="body">
 SC.practice=()=>topbar()+`<main class="body">
  <h2 class="q">혼자 연습하기</h2>
  ${S.paid?'':`<div class="lockcard"><span class="lk-ic">${I('lock')}</span><b>수업을 결제하면 열려요</b><p>혼자 연습은 프렌드와 수업을 예약하고 결제한 배움님만 쓸 수 있어요. 수업에서 배운 것을 집에서 다시 해보는 기능이에요.</p></div>`}
- <div class="note">실제 앱·기계와 똑같은 순서로 연습해요. 잘못 눌러도 택시가 오거나 돈이 나가지 않으니 마음 편히 눌러보세요. 누르면 연습 화면이 새 창으로 열려요.</div>
  <div class="${S.paid?'':'locked'}" ${S.paid?'':'aria-hidden="true"'} style="display:flex;flex-direction:column;gap:1em">
  ${[['taxi','택시 부르기','taxi','택시 앱처럼 목적지를 찾고 택시를 불러봐요'],['kiosk','키오스크 주문','cup','카페 키오스크로 음료를 골라 주문해봐요']].map(([k,t,i,d])=>`
  <div class="card" style="display:flex;flex-direction:column;gap:.7em">
@@ -1600,7 +1603,7 @@ const REP_X={kakao:{t:'카톡 사진·영상통화',st:{room:'대화방 찾기',
 SC.report=()=>{const L={taxi:{t:'택시 부르기',st:{search:'도착지 찾기',car:'택시 고르기',call:'호출하기',board:'번호판 확인하고 타기',pay:'요금 결제'}},kiosk:{t:'키오스크 주문',st:{where:'먹을 곳 고르기',menu:'메뉴 담기',option:'온도·크기 고르기',cart:'주문 확인',pay:'카드 결제'}},...REP_X};
  return hdr('나의 숙지도')+`<main class="body">
  <p class="sub" style="margin:0">혼자 연습한 결과와 프렌드 수업 메모로 계산해요.</p>
- ${Object.entries(L).map(([k,l])=>{const s=S.skills[k]||{score:40,last:'아직 연습 전'};if(!s.steps)s.steps=Object.fromEntries(Object.keys(l.st).map(x=>[x,false]));const miss=Object.entries(s.steps).filter(([,v])=>!v).map(([x])=>l.st[x]);
+ ${Object.entries(L).map(([k,l])=>{const s=S.skills[k]||{score:0,last:'아직 연습 전'};if(!s.steps)s.steps=Object.fromEntries(Object.keys(l.st).map(x=>[x,false]));const miss=Object.entries(s.steps).filter(([,v])=>!v).map(([x])=>l.st[x]);
   return `<div class="card" style="display:flex;flex-direction:column;gap:.8em"><div style="display:flex;align-items:center;gap:.9em"><div class="score" style="--v:${s.score};width:4.6em;height:4.6em"><b style="width:3.6em;height:3.6em"><span class="tabnum" style="font-size:1.3em">${s.score}%</span></b></div><div><b style="font-size:1.1em">${l.t}</b><div class="small muted">최근: ${s.last}</div></div></div>
   <div class="checks">${Object.entries(s.steps).map(([x,v])=>`<div><span class="ck ${v?'y':'p'}">${I(v?'check':'x')}</span>${l.st[x]}</div>`).join('')}</div>
   <div class="peek"><b>다음 수업 추천</b><span>${miss.length?miss.slice(0,2).join(', ')+' 단계를 프렌드와 다시 해봐요.':s.score<80?'혼자 한 번 더 연습하면 완전히 익숙해져요.':'이제 혼자 하실 수 있어요! 다른 것을 배워볼까요?'}</span></div></div>`}).join('')}
@@ -1651,7 +1654,7 @@ const filled=(...a)=>a.every(x=>String(x||'').trim());
 const NEXT={
  tsign:[()=>{const u=S.tu;return (window.BAEP_SOCIAL||filled(u.id,u.pw,u.pw2))&&filled(u.photo,u.name,u.school,u.major)},'다음','빠진 칸을 채워 주세요'],
  tsign2:[()=>{const u=S.tu;return !!u.road&&u.topics.length&&u.wdays.length&&u.times.length&&filled(u.intro)},()=>S.tEdit?'저장하기':'다음','빠진 칸을 채워 주세요'],
- tsign3:[()=>{const u=S.tu;return u.phoneOk&&!!u.crime&&String(u.acct).length>=8&&u.agree.every(Boolean)},'등록 신청하기','빠진 칸을 채워 주세요'],
+ tsign3:[()=>{const u=S.tu;return u.phoneOk&&String(u.acct).length>=8&&u.agree.every(Boolean)},'등록 신청하기','빠진 칸을 채워 주세요'],
  tcomment:[()=>!!(S._tc&&String(S._tc.next||'').trim()),'코멘트 남기기','다음에 연습할 것을 적어 주세요']};
 const nextBtn=act=>{const [f,on,off]=NEXT[S.screen];const ok=f();return `<button class="btn b" id="nx" data-a="${act}" ${ok?'':'disabled'}>${ok?(typeof on==='function'?on():on):off}</button>`};
 function refreshNext(){const b=document.getElementById('nx');const n=NEXT[S.screen];if(!b||!n)return;const ok=n[0]();b.disabled=!ok;b.textContent=ok?(typeof n[1]==='function'?n[1]():n[1]):n[2]}
@@ -1666,7 +1669,7 @@ SC.tsign=()=>{const u=S.tu;const ph=u.photo&&u.photo!=='sample';
  <div class="sec">재학 확인</div>
  <label class="cert${u.photo?' ok':''}">
   ${ph?`<img src="${u.photo}" alt="찍은 재학증명서">`:`<span class="cert-art"><span></span><span></span><span></span></span>`}
-  <span class="cert-txt">${u.photo?`${I('check')}<b>재학증명서를 올렸어요</b><small>운영팀이 하루 안에 확인해요 · 다시 찍으려면 누르세요</small>`:`${I('camera')}<b>재학증명서 사진 찍기</b><small>글자가 잘 보이게 종이 전체를 찍어 주세요</small>`}</span>
+  <span class="cert-txt">${u.photo?`${I('check')}<b>재학증명서를 올렸어요</b><small>운영팀이 하루 안에 확인해요</small>`:`${I('camera')}<b>재학증명서 사진 찍기</b><small>글자가 잘 보이게 종이 전체를 찍어 주세요</small>`}</span>
   <input type="file" id="tu-file" accept="image/*" capture="environment">
  </label>
  ${u.photo||!DEMO_MODE?'':'<button class="link demo-only" data-a="tu-sample" data-v="photo">시연: 예시 재학증명서로 채우기</button>'}
@@ -1705,10 +1708,6 @@ SC.tsign3=()=>{const u=S.tu;const a=u.agree;const all=a.every(Boolean);const ag=
   <div class="asearch"><input id="tu-phone" inputmode="tel" value="${esc(u.phone)}" placeholder="010-0000-0000"><button class="btn b" data-a="tu-code">${u.codeSent?'다시 받기':'인증번호 받기'}</button></div>
   ${u.codeSent?`<div class="asearch"><input id="tu-code" inputmode="numeric" maxlength="6" placeholder="인증번호 6자리"><button class="btn b" data-a="tu-verify">확인</button></div><small class="muted">남은 시간 3:00<span class="demo-only"> · 시연용 인증번호 123456</span></small>`:''}`}
  </div>
- <div class="fld"><span>범죄경력회보서 <b class="req-star">*</b> <small style="font-weight:600;color:var(--ink-3)">정부24에서 받은 파일이나 사진</small></span>
-  <label class="upl${u.crime?' ok':''}">${u.crime?`${I('check')}<b>${esc(u.crime)}</b><small>올렸어요 · 바꾸려면 누르세요</small>`:`${I('door')}<b>파일 올리기</b><small>PDF 또는 사진</small>`}<input type="file" id="tu-crime" accept="image/*,application/pdf"></label>
-  ${u.crime||!DEMO_MODE?'':'<button class="link demo-only" data-a="tu-sample" data-v="crime">시연: 예시 파일로 채우기</button>'}
- </div>
  <div class="row2"><label class="fld"><span>은행</span><select id="tu-bank">${opts(['국민은행','신한은행','우리은행','하나은행','카카오뱅크','토스뱅크'],u.bank)}</select></label><label class="fld"><span>예금주</span><input value="${esc(u.name)}" readonly></label></div>
  <label class="fld"><span>계좌번호 <b class="req-star">*</b> <small style="font-weight:600;color:var(--ink-3)">수업료를 받을 계좌 · 예금주는 가입한 이름과 같아야 해요</small></span><input id="tu-acct" inputmode="numeric" placeholder="- 없이 숫자만" value="${esc(u.acct)}"></label>
  <div class="fld"><span>약관 동의</span><div class="agree"><button class="all${all?' on':''}" data-a="agree" data-v="tu-all"><span class="bx">${all?'✓':''}</span>모두 동의해요</button>${ag(0,'(필수) 이용약관 · 프렌드 활동 규칙')}${ag(1,'(필수) 개인정보 수집·이용')}</div></div>
@@ -1736,11 +1735,11 @@ SC.tsafe=()=>hdr('안심 수업 약속')+`<main class="body guide">
 
 /* SC-18-1 ~ SC-18-8 프렌드 홈 (상태에 따라 바뀜) */
 const ths=()=>S.tDecl?'declined':S.reqs.length?'req':S.tc?S.tc.st:S.tPast.length?'normal':'first';
-const cDetail=c=>`<dl class="kv"><dt>일시</dt><dd>${when(c.day,range(c.time,c.dur))}</dd><dt>시간</dt><dd>${DUR[c.dur].l} · ${won(DUR[c.dur].p)}</dd><dt>장소</dt><dd>${esc(c.place)}</dd></dl>
+const cDetail=c=>`<dl class="kv"><dt>일시</dt><dd>${when(c.day,range(c.time,c.dur))}</dd><dt>시간</dt><dd>${durL(c.dur,c.pair)} · ${won(feeOf(c.dur,c.pair))}</dd><dt>장소</dt><dd>${esc(c.place)}</dd></dl>
  <div class="chips">${c.topics.map(k=>`<span class="chip y on">${TOPICS[k].t}</span>`).join('')}</div>${c.memo?`<p class="small" style="margin:0">배움님 메모: “${esc(c.memo)}”</p>`:''}`;
-const reqBox=r=>`<div class="rq wait"><span class="rq-st"><i class="dot"></i>새 수업 요청 · 응답해 주세요</span><b>${esc(r.who)} 배움님이<br>수업을 요청했어요</b>
+const reqBox=r=>`<div class="rq wait"><span class="rq-st"><i class="dot"></i>원하는 날짜 요청 · 가능한지 확인해 주세요</span><b>${esc(r.who)} 배움님이<br>이 날짜에 수업을 원해요</b>
  ${cDetail(r)}
- <div class="row2"><button class="btn ghost" data-a="t-decline" data-v="${r.id}">거절</button><button class="btn b" data-a="t-accept" data-v="${r.id}">수락</button></div>
+ <div class="row2"><button class="btn ghost" data-a="t-decline" data-v="${r.id}">거절</button><button class="btn b" data-a="t-accept" data-v="${r.id}">수락하기</button></div>
  <span class="small bad-t">24시간 안에 답하지 않으면 자동으로 취소돼요</span></div>`;
 SC.thome=()=>{const u=S.tu;const st=ths();const c=S.tc;const hello=`<div class="hello"><h2>${esc(u.name)} 님,<br>안녕하세요</h2></div>`;let h='';
  if(st==='first')return topbar()+`<main class="body role">
@@ -1766,13 +1765,13 @@ SC.thome=()=>{const u=S.tu;const st=ths();const c=S.tc;const hello=`<div class="
   ${demo([['수업 끝내기','t-ph','after']])}`;
  else if(st==='after')h=`<div class="done-card"><span class="rq-st">${I('check')} 수업 완료 · ${mdw(c.day)}</span><b class="tw">${esc(c.who)} 배움님과<br>수업을 마쳤어요</b><span class="small">다음에 연습할 것을 남겨 주세요. 배움님 화면에 보여요</span><button class="btn b" data-a="go" data-v="tcomment">수업 코멘트 남기기</button></div>
   <div class="card paybox"><div style="display:flex;justify-content:space-between;align-items:center"><b>이번 수업 정산</b><button class="link" data-a="go" data-v="tmoney">정산 내역 ›</button></div>
-   <div class="mrow"><span>수업료 (${DUR[c.dur].l})</span><b class="tabnum">${won(DUR[c.dur].p)}</b></div>
-   <div class="mrow"><span>수수료 10%</span><b class="tabnum">−${won(DUR[c.dur].p-DUR[c.dur].pay)}</b></div>
-   <div class="mrow tot"><span>받을 금액</span><b class="tabnum">${won(DUR[c.dur].pay)}</b></div>
-   <div class="mrow"><span>입금 예정</span><b>${md(fixD(c.day)+6)} · ${esc(u.bank)}</b></div></div>`;
+   <div class="mrow"><span>수업료 (${durL(c.dur,c.pair)})</span><b class="tabnum">${won(feeOf(c.dur,c.pair))}</b></div>
+   <div class="mrow"><span>수수료 15%</span><b class="tabnum">−${won(feeOf(c.dur,c.pair)-payOf(c.dur,c.pair))}</b></div>
+   <div class="mrow tot"><span>받을 금액</span><b class="tabnum">${won(payOf(c.dur,c.pair))}</b></div>
+   <div class="mrow"><span>입금 예정</span><b>${md(fixD(c.day)+1)} · ${esc(u.bank)}</b></div></div>`;
  else if(st==='cancel')h=`<div class="rq no"><span class="rq-st">수업이 성사되지 않았어요</span><b>${esc(c.who)} 배움님 요청이<br>취소됐어요</b><span class="rq-when">${when(c.day,c.time)}</span><span class="small">${esc(c.why||'')}</span></div>
   ${demo([['하루 뒤','t-ph','none']])}`;
- else{const up=S.tUp;const sum=S.money.reduce((a,m)=>a+DUR[m.dur].pay,0);
+ else{const up=S.tUp;const sum=S.money.reduce((a,m)=>a+payOf(m.dur,m.pair),0);
   h=`<div class="card"><b>다가오는 수업 ${up.length}건</b>${up.length?up.map(x=>`<button class="upc" data-a="t-up"><span class="av">${x.who[0]}</span><span><b>${when(x.day,x.time)}</b><small>${esc(x.who)} · ${esc(x.place)}</small></span>›</button>`).join(''):'<p class="small muted" style="margin:.4em 0 0">확정된 수업이 없어요</p>'}</div>
   <div class="card" style="display:flex;flex-direction:column;gap:.7em"><div style="display:flex;justify-content:space-between;align-items:center"><b>이번 달 활동</b><button class="link" data-a="go" data-v="tmoney">정산 내역 ›</button></div>
    <div class="stats3 tabnum"><div><b>${S.money.length}회</b><small>수업</small></div><div><b>${won(sum)}</b><small>받을 금액</small></div><div><b>★ ${S.tu.rv?S.tu.rv.avg:'-'}</b><small>후기 ${S.tu.rv?S.tu.rv.n:0}개</small></div></div></div>
@@ -1801,20 +1800,20 @@ SC.tnotis=()=>{const list=S.tnotis.slice().reverse();const html=topbar()+`<main 
 /* SC-18-6-1 수업 코멘트 쓰기 */
 SC.tcomment=()=>{const c=S.tc;const tc=S._tc||(S._tc={learned:c.topics.slice(),next:'',msg:''});
  return hdr('수업 코멘트')+`<main class="body">
- <div class="card"><b>${esc(c.who)} 배움님</b><div class="small muted">${mdw(c.day)} · ${DUR[c.dur].l}</div></div>
- <div class="fld"><span>오늘 배운 것 <small style="font-weight:600;color:var(--ink-3)">눌러서 빼거나 더해요</small></span><div class="chips">${VT().map(([k,t])=>`<button class="chip${tc.learned.includes(k)?' on':''}" data-a="tc-learn" data-v="${k}">${tc.learned.includes(k)?'✓ ':''}${t.t}</button>`).join('')}</div></div>
+ <div class="card"><b>${esc(c.who)} 배움님</b><div class="small muted">${mdw(c.day)} · ${durL(c.dur,c.pair)}</div></div>
+ <div class="fld"><span>오늘 배운 것</span><div class="chips">${VT().map(([k,t])=>`<button class="chip${tc.learned.includes(k)?' on':''}" data-a="tc-learn" data-v="${k}">${tc.learned.includes(k)?'✓ ':''}${t.t}</button>`).join('')}</div></div>
  <label class="fld"><span>다음에 연습할 것 <b class="req-star">*</b></span><textarea id="tc-next" placeholder="예) 목적지 검색에서 자주 헤매셨어요. 도착지 검색부터 연습해 보세요">${esc(tc.next)}</textarea></label>
  <div class="note blue small">이 내용으로 배움님 맞춤 연습이 만들어져요</div>
  <label class="fld"><span>배움님께 한마디 (선택)</span><input id="tc-msg" placeholder="예) 오늘 정말 잘하셨어요!" value="${esc(tc.msg)}"></label>
  </main><footer class="cta">${nextBtn('tc-save')}</footer>`};
 
 /* SC-18-6-2 정산 내역 */
-SC.tmoney=()=>{const L=S.money.slice().reverse();const sum=L.reduce((a,m)=>a+DUR[m.dur].pay,0);
+SC.tmoney=()=>{const L=S.money.slice().reverse();const sum=L.reduce((a,m)=>a+payOf(m.dur,m.pair),0);
  return hdr('정산 내역')+`<main class="body">
  <div class="acct"><small>${MON(TODAYN)}월 받을 금액</small><b class="tabnum" style="font-size:1.6em">${won(sum)}</b><small>수업 ${L.length}회 · ${esc(S.tu.bank)}으로 입금돼요</small></div>
  <div class="sec">수업별 내역</div>
- <div class="card">${L.length?L.map(m=>`<div class="mrow"><span><b>${m.d} ${esc(m.who)}</b><small>${DUR[m.dur].l} 수업</small></span><span style="text-align:right"><b class="tabnum">${won(DUR[m.dur].pay)}</b><br><span class="st ${m.st==='입금 완료'?'done':'wait'}">${m.st}</span></span></div>`).join(''):'<p class="small muted" style="margin:0">아직 정산할 수업이 없어요</p>'}</div>
- <div class="note small">예약한 수업료에서 수수료 10%를 뺀 금액이 들어와요</div>
+ <div class="card">${L.length?L.map(m=>`<div class="mrow"><span><b>${m.d} ${esc(m.who)}</b><small>${durL(m.dur,m.pair)} 수업</small></span><span style="text-align:right"><b class="tabnum">${won(payOf(m.dur,m.pair))}</b><br><span class="st ${m.st==='입금 완료'?'done':'wait'}">${m.st}</span></span></div>`).join(''):'<p class="small muted" style="margin:0">아직 정산할 수업이 없어요</p>'}</div>
+ <div class="note small">수업료에서 수수료 15%를 뺀 금액이 수업 다음 날 들어와요</div>
 </main>`};
 SC.tpast=()=>hdr('지난 수업 · 코멘트')+`<main class="body">${S.tPast.length?S.tPast.map(x=>`<div class="card" style="display:flex;flex-direction:column;gap:.4em"><b>${mdw(x.day)} · ${esc(x.who)} 배움님</b><div class="chips">${x.topics.map(k=>`<span class="chip">${TOPICS[k].t}</span>`).join('')}</div>${x.next?`<p class="small" style="margin:0"><b>다음에 연습할 것:</b> ${esc(x.next)}</p>`:''}</div>`).join(''):'<div class="empty">아직 지난 수업이 없어요</div>'}</main>`;
 
@@ -1876,7 +1875,7 @@ const AD_VIEW={
    <div><small>배움님 회원</small><b>${DEMO_MODE?128+(A_.newSeniors||0):(A_.mentees!=null?A_.mentees:'-')}명</b><span>${DEMO_MODE?'이번 주 +'+(6+(A_.newSeniors||0)):'가입한 배움님'}</span></div>
    <div><small>활동 중인 프렌드</small><b>${active}명</b><span>승인 대기 ${c.apps}명</span></div>
    <div><small>11월 수업</small><b>${A_.pays.length}회</b><span>1시간 30분 ${A_.pays.filter(p=>p.dur===90).length}회</span></div>
-   <div><small>11월 결제액</small><b>${won(paid)}</b><span>수수료 ${won(Math.round(paid*.1))}</span></div>
+   <div><small>11월 결제액</small><b>${won(paid)}</b><span>수수료 ${won(Math.round(paid*.15))}</span></div>
   </div>
   <div class="ad-grid">
    <div class="card"><h3 class="ad-h3">오늘 할 일</h3>
@@ -1893,7 +1892,7 @@ const AD_VIEW={
    <div class="ad-app-doc">${docMock(a)}</div>
    <div class="ad-app-info"><div class="ad-row"><b style="font-size:1.1em">${esc(a.name)}</b>${adPill(a.st)}${a.me?'<span class="ad-pill new">방금 등록</span>':''}</div>
     <dl class="kv"><dt>학교</dt><dd>${esc(a.school)} ${esc(a.major)}</dd><dt>나이·성별</dt><dd>${esc(a.age)}세 · ${esc(a.gender)}</dd><dt>거주지</dt><dd>${esc(a.addr)}</dd><dt>활동 반경</dt><dd>${a.rad}km</dd><dt>제출일</dt><dd>${a.date}</dd></dl>
-    <div class="ad-checks"><span>${I('check')}휴대폰 본인인증</span><span>${I(a.crime?'check':'x')}범죄경력회보서 ${a.crime?'제출':'미제출'}</span></div>
+    <div class="ad-checks"><span>${I('check')}휴대폰 본인인증</span></div>
     ${a.st==='대기'?`<div class="ad-row"><button class="btn ghost sm" data-a="ad-reject" data-v="${a.id}">반려</button><button class="btn b sm" data-a="ad-approve" data-v="${a.id}">승인하고 공개</button></div>`
      :`<p class="small muted" style="margin:0">${a.st==='승인'?'배움님 앱의 프렌드 찾기에 공개됐어요.':'반려 사유를 문자로 보냈어요: 증명서 글자가 잘 보이지 않아요.'}</p>`}
    </div></div>`).join('')}</div>`:'<div class="empty">승인을 기다리는 프렌드가 없어요</div>'},
@@ -1904,10 +1903,10 @@ const AD_VIEW={
   </tbody></table></div>`,
  pays:()=>{const P=AD().pays;const wait=P.filter(p=>p.st==='정산 대기');return `<div class="ad-kpis tabnum three">
    <div><small>11월 결제</small><b>${won(P.reduce((s,p)=>s+p.amt,0))}</b><span>${P.length}건</span></div>
-   <div><small>정산 대기</small><b>${won(wait.reduce((s,p)=>s+DUR[p.dur].pay,0))}</b><span>${wait.length}건</span></div>
-   <div><small>수업료</small><b>1시간 2만원</b><span>1시간 30분 2.5만원 · 수수료 10%</span></div></div>
+   <div><small>정산 대기</small><b>${won(wait.reduce((s,p)=>s+payOf(p.dur,p.pair),0))}</b><span>${wait.length}건</span></div>
+   <div><small>수업료</small><b>1시간 2만원</b><span>1시간 30분 2.5만원 · 수수료 15%</span></div></div>
   <div class="ad-table-wrap"><table class="ad-table"><thead><tr><th>수업일</th><th>배움님</th><th>프렌드</th><th>수업</th><th>결제한 사람</th><th class="r">결제액</th><th class="r">프렌드 지급</th><th>상태</th><th></th></tr></thead><tbody>
-  ${P.slice().reverse().map(p=>`<tr${p.me?' class="newrow"':''}><td>${p.date}</td><td>${esc(p.who)}</td><td>${esc(p.tutor)}</td><td>${DUR[p.dur].l}</td><td>${esc(p.payer)}</td><td class="r tabnum">${won(p.amt)}</td><td class="r tabnum">${won(DUR[p.dur].pay)}</td><td>${adPill(p.st)}</td><td>${p.st==='정산 대기'?`<button class="btn b sm" data-a="ad-settle" data-v="${p.id}">정산하기</button>`:''}</td></tr>`).join('')}
+  ${P.slice().reverse().map(p=>`<tr${p.me?' class="newrow"':''}><td>${p.date}</td><td>${esc(p.who)}</td><td>${esc(p.tutor)}</td><td>${durL(p.dur,p.pair)}</td><td>${esc(p.payer)}</td><td class="r tabnum">${won(p.amt)}</td><td class="r tabnum">${won(payOf(p.dur,p.pair))}</td><td>${adPill(p.st)}</td><td>${p.st==='정산 대기'?`<button class="btn b sm" data-a="ad-settle" data-v="${p.id}">정산하기</button>`:''}</td></tr>`).join('')}
   </tbody></table></div>
   ${wait.length>1?`<button class="btn b" style="max-width:20em" data-a="ad-settle-all">정산 대기 ${wait.length}건 한 번에 정산</button>`:''}`},
  sms:()=>`<div class="note blue small">결제가 끝나면 배움님 휴대폰으로 장소·시간·연습 링크가 자동으로 가고, 수업 1시간 전과 30분 전에 한 번 더 가요.</div>
@@ -2060,17 +2059,17 @@ const A={
  slot:v=>{S.slot=v;render()},
  dur:v=>{S.dur=+v;render()},
  'sms-edit':()=>{S.sms.sent=false;render()},
- 'sms-send':auto=>{const el=document.getElementById('sms-ph');const ph=(el&&el.value.trim())||S.sms.ph;if(!/^01\d-?\d{3,4}-?\d{4}$/.test(ph)){toast('휴대폰 번호를 010-0000-0000처럼 적어주세요');return}S.sms.ph=ph;S.sms.sent=true;{const b=S.booking||{day:TODAYN+4,slot:'14:00',place:'cafe',dur:60};const pl=PLACES.find(x=>x.k===b.place);S.ad.smsLog.push({time:mslash(TODAYN)+' '+new Date().toTimeString().slice(0,5),to:S.sr.name,ph,kind:'예약 확정',body:`[배프] ${when(b.day,b.slot)} · ${pl?pl.t:''} · 연습 baepu.kr/p/K7Q2`,st:'발송 완료',me:true},{time:`${mslash(b.day)} ${String(+b.slot.slice(0,2)-1).padStart(2,'0')}:00`,to:S.sr.name,ph,kind:'수업 1시간 전',body:'[배프] 1시간 뒤 수업이 있어요. 휴대폰을 충전해 두세요.',st:'예약됨',me:true})}if(S.screen==='done')render();noti('문자 발송',`${ph}(으)로 예약 장소·시간과 연습 링크를 보냈어요`)},
+ 'sms-send':auto=>{const el=document.getElementById('sms-ph');const ph=(el&&el.value.trim())||S.sms.ph;if(!/^01\d-?\d{3,4}-?\d{4}$/.test(ph)){toast('휴대폰 번호를 010-0000-0000처럼 적어주세요');return}S.sms.ph=ph;S.sms.sent=true;{const b=S.booking||{day:TODAYN+4,slot:'14:00',place:'home',dur:60};const pl=PLACES.find(x=>x.k===b.place);S.ad.smsLog.push({time:mslash(TODAYN)+' '+new Date().toTimeString().slice(0,5),to:S.sr.name,ph,kind:'예약 확정',body:`[배프] ${when(b.day,b.slot)} · ${pl?pl.t:''} · 연습 baepu.kr/p/K7Q2`,st:'발송 완료',me:true},{time:`${mslash(b.day)} ${String(+b.slot.slice(0,2)-1).padStart(2,'0')}:00`,to:S.sr.name,ph,kind:'수업 1시간 전',body:'[배프] 1시간 뒤 수업이 있어요. 휴대폰을 충전해 두세요.',st:'예약됨',me:true})}if(S.screen==='done')render();noti('문자 발송',`${ph}(으)로 예약 장소·시간과 연습 링크를 보냈어요`)},
  'sms-practice':()=>{S.hist=['sms'];S.screen='practice';render();if(S.paid){A.practice('taxi-m');toast('문자 링크로 택시 연습 화면을 열었어요')}else toast('수업을 결제하면 혼자 연습을 쓸 수 있어요')},
  'sms-map':()=>{S.hist=['sms'];S.screen='done';render()},
  place:v=>{S.place=v;render()},
  'go-home':()=>{S.hist=[];S.screen='home';render();toast('수락되면 알림과 문자로 알려드릴게요')},
- 'req-open':()=>{const r=S.req;if(!r)return;Object.assign(S,{tid:r.tid,day:r.day,slot:r.slot,place:r.place,dur:r.dur});if(r.st==='ok'){S.accepted=true;go('pay')}else if(r.st==='no'){S.req=null;S.hist=['home'];S.screen='list';render()}else go('wait')},
+ 'req-open':()=>{const r=S.req;if(!r)return;Object.assign(S,{tid:r.tid,day:r.day,slot:r.slot,place:r.place,dur:r.dur,pair:!!r.pair});if(r.st==='ok'){S.accepted=true;go('pay')}else if(r.st==='no'){S.req=null;S.hist=['home'];S.screen='list';render()}else go('wait')},
  'send-req':async(o={})=>{if(S._sending)return false;S.accepted=false;const rid='r'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);const t=tutor(S.tid);const to=reqKey(S.tid);
   /* 진짜 계정 → 진짜 프렌드일 때만 Firestore. 시연 프렌드·시연 계정은 이 기기 안에서만 */
-  const remote=live()&&!!(t&&t.acct)&&!t.fake&&!isDemoAcct(t.acct);const inst=!!o.inst;const amount=DUR[S.dur].p;
-  S.req={tid:S.tid,day:S.day,slot:S.slot,place:S.place,dur:S.dur,st:'wait',rid,to,remote,amount,inst};
-  const doc={rid,to,from:S.me||null,payerAcct:S.me||null,amount,tid:S.tid,who:String(S.sr.name||'').slice(0,100),age:S.sr.age,area:(S.sr.area||'').split(' ')[0],dist:+tdist(t).toFixed(1),topics:S.sr.topics.length?S.sr.topics.slice(0,20):['taxi'],memo:String(S.sr.memo||'').slice(0,1000),day:S.day,time:S.slot,dur:S.dur,place:plT(S.place),pk:S.place,payer:S.payer==='child'?'자녀분이 결제':'본인 결제',st:'wait',created:Date.now(),updated:Date.now()};
+  const remote=live()&&!!(t&&t.acct)&&!t.fake&&!isDemoAcct(t.acct);const inst=!!o.inst;const amount=feeOf(S.dur,S.pair);
+  S.req={tid:S.tid,day:S.day,slot:S.slot,place:S.place,dur:S.dur,pair:!!S.pair,st:'wait',rid,to,remote,amount,inst};
+  const doc={rid,to,from:S.me||null,payerAcct:S.me||null,amount,tid:S.tid,who:String(S.sr.name||'').slice(0,100),age:S.sr.age,area:(S.sr.area||'').split(' ')[0],dist:+tdist(t).toFixed(1),topics:S.sr.topics.length?S.sr.topics.slice(0,20):['taxi'],memo:String(S.sr.memo||'').slice(0,1000),day:S.day,time:S.slot,dur:S.dur,pair:!!S.pair,place:plT(S.place),pk:S.place,payer:S.payer==='child'?'자녀분이 결제':'본인 결제',st:'wait',created:Date.now(),updated:Date.now()};
   if(inst)doc.inst=true;
   if(remote){S._sending=true;const b=document.querySelector('[data-a="send-req"]');if(b){b.disabled=true;b.textContent='보내고 있어요…'}
    const ok=await reqWrite(rid,doc,true);S._sending=false;
@@ -2092,8 +2091,8 @@ const A={
  method:v=>{S.method=v;render()},
  'child-send':()=>{S.childSent=true;render();toast('자녀분께 결제 요청 문자를 보냈어요');setTimeout(()=>{S.childPaid=true;if(S.screen==='pay'){render();noti('결제 완료','자녀분이 수업료 결제를 마쳤어요')}},2400)},
  /* 결제가 끝난 뒤 '수업 확정'으로 (진짜 결제는 서버가 baep_requests 에 paid 를 써요. 앱은 paid 를 절대 쓰지 않아요) */
- pay:()=>{if(S.req&&S.req.rid){if(!S.req.remote)reqUpdate(S.req.rid,{st:'paid',updated:Date.now()},false);if(_rqUn){_rqUn();_rqUn=null}}S.req=null;if(S.booking)archive();S.booking={tid:S.tid,day:S.day,slot:S.slot,place:S.place,dur:S.dur,topics:S.sr.topics.slice(),memo:S.sr.memo};S.bphase='before';S.note=null;S.ad.pays.push({id:'y'+Date.now(),date:md(S.day),who:S.sr.name,tutor:tutor(S.tid).name,dur:S.dur,payer:S.payer==='child'?'자녀':'본인',amt:DUR[S.dur].p,st:'정산 대기',me:true});S.ad.newSeniors=1;S.paid=true;S.sms.sent=false;S.sms.ph=S.sr.phone||S.sms.ph;if(S.payer==='child')setTimeout(()=>{if(!S.sms.sent)A['sms-send'](true)},600);S.hist=[];go('done',false);if(S.payer==='self')toast(S.method+'로 결제했어요')},
- 'noti-demo':()=>{if(!DEMO_MODE){toast('수업 1시간 전, 30분 전에 알림과 문자로 알려드려요');return}const b=S.booking||{tid:'t1',day:TODAYN+4,slot:'14:00',place:'cafe'};const t=tutor(b.tid);
+ pay:()=>{const _rq=S.req;if(S.req&&S.req.rid){if(!S.req.remote)reqUpdate(S.req.rid,{st:'paid',updated:Date.now()},false);if(_rqUn){_rqUn();_rqUn=null}}S.req=null;if(S.booking)archive();S.booking={tid:S.tid,day:S.day,slot:S.slot,place:S.place,dur:S.dur,pair:!!S.pair,topics:S.sr.topics.slice(),memo:S.sr.memo,rid:_rq?_rq.rid||null:null,remote:!!(_rq&&_rq.remote),placeTalk:S.place==='talk'?{st:'wait',prop:'',name:''}:null};S.bphase='before';S.note=null;S.ad.pays.push({id:'y'+Date.now(),date:md(S.day),who:S.sr.name,tutor:tutor(S.tid).name,dur:S.dur,pair:!!S.pair,payer:S.payer==='child'?'자녀':'본인',amt:feeOf(S.dur,S.pair),st:'정산 대기',me:true});S.ad.newSeniors=1;S.paid=true;S.sms.sent=false;S.sms.ph=S.sr.phone||S.sms.ph;if(S.payer==='child')setTimeout(()=>{if(!S.sms.sent)A['sms-send'](true)},600);S.hist=[];go('done',false);if(S.payer==='self')toast(S.method+'로 결제했어요')},
+ 'noti-demo':()=>{if(!DEMO_MODE){toast('수업 1시간 전, 30분 전에 알림과 문자로 알려드려요');return}const b=S.booking||{tid:'t1',day:TODAYN+4,slot:'14:00',place:'home'};const t=tutor(b.tid);
   noti('1시간 전 알림',`1시간 뒤 ${b.slot}에 ${t.name} 프렌드와 수업이 있어요. ${plT(b.place)}`);
   setTimeout(()=>noti('30분 전 알림',`30분 뒤 수업이에요. 휴대폰을 충전해 두세요!`),3700)},
  'sc-tag':()=>{S.scOpen=!S.scOpen;render()},
@@ -2143,7 +2142,7 @@ const A={
  'tu-topic':v=>{const a=S.tu.topics;a.includes(v)?a.splice(a.indexOf(v),1):a.push(v);render()},
  'tu-wd':v=>{const a=S.tu.wdays;a.includes(v)?a.splice(a.indexOf(v),1):a.push(v);a.sort((x,y)=>WD.indexOf(x)-WD.indexOf(y));render()},
  'tu-time':v=>{const a=S.tu.times;a.includes(v)?a.splice(a.indexOf(v),1):a.push(v);a.sort();render()},
- 'tu-sample':v=>{if(v==='photo')S.tu.photo='sample';else S.tu.crime='범죄경력회보서_정부24.pdf';render()},
+ 'tu-sample':v=>{if(v==='photo')S.tu.photo='sample';render()},
  'tu-next1':async()=>{if(window.BAEP_SOCIAL){go('tsign2');return}const er=acctErr(S.tu);if(er){toast(er);return}
   if(NET&&WORKER){const c=await api('/auth/check-id?id='+encodeURIComponent(S.tu.id));if(!c.ok){toast(errMsg(c),3200);return}if(c.available===false){toast(AUTH_MSG.ID_TAKEN);return}}
   go('tsign2')},
@@ -2184,7 +2183,7 @@ const A={
  't-ph':v=>{const c=S.tc;if(!c)return;
   if(v==='conf')tnoti('결제 완료',`${c.who} 배움님이 결제했어요. 수업이 확정됐어요`);
   if(v==='today')tnoti('오늘 수업',`2시간 뒤 ${c.time}에 ${c.who} 배움님을 만나요`);
-  if(v==='after')S.money.push({d:mdot(c.day),who:c.who,dur:c.dur,st:'입금 예정 '+mslash(fixD(c.day)+6)});
+  if(v==='after')S.money.push({d:mdot(c.day),who:c.who,dur:c.dur,pair:!!c.pair,st:'입금 예정 '+mslash(fixD(c.day)+1)});
   if(v==='cancel'){c.why='배움님이 결제 기한(24시간) 안에 결제하지 않아 자동으로 취소됐어요';tnoti('수업 취소',`${c.who} 배움님 수업이 성사되지 않았어요`)}
   if(c.rid&&(v==='none'||v==='cancel')){if(c.remote)tDoneAdd(c.rid);reqUpdate(c.rid,v==='cancel'?{st:'cancel',fdone:true,updated:Date.now()}:{fdone:true},!!c.remote)}   /* 프렌드는 st·why·updated·fdone 만 바꿔요 */
   if(v==='none')S.tc=null;else c.st=v;S.hist=[];S.screen='thome';render()},
@@ -2205,10 +2204,10 @@ function settle(p){if(!p)return;p.st='입금 완료';const m=S.money.find(x=>x.s
 function archive(){const b=S.booking;if(!b)return;S.history.unshift({tid:b.tid,date:bDate(b),dur:b.dur||60,topics:(b.topics||S.sr.topics).slice(),reviewed:!!b.reviewed,note:S.note});S.booking=null;S.bphase=null;S.paid=false;S.note=null}
 function tnoti(title,body){S.tnotis.push({id:Date.now()+Math.random(),ic:/결제/.test(title)?'card':'bell',t:title,b:body,time:'방금',read:false});
  const n=document.getElementById('noti');n.innerHTML=`<span class="ni">${LOGO(26)}</span><div><b>배프 · ${title}</b><p>${body}</p></div>`;n.hidden=false;clearTimeout(noti._t);noti._t=setTimeout(()=>n.hidden=true,3400)}
-const sampleReq=()=>({id:'r1',who:'김복순',age:74,area:'영통동',dist:0.8,topics:['taxi','kiosk'],memo:'택시 앱을 깔았는데 못 쓰겠어요',day:TODAYN+1,time:'14:00',dur:60,place:'영통역 앞 카페 (키오스크 있음)',pk:'cafe',payer:'본인 결제'});
+const sampleReq=()=>({id:'r1',who:'김복순',age:74,area:'영통동',dist:0.8,topics:['taxi','kiosk'],memo:'택시 앱을 깔았는데 못 쓰겠어요',day:TODAYN+1,time:'14:00',dur:60,place:'우리 집으로 와주세요',pk:'home',payer:'본인 결제'});
 function tutorDemo(){Object.assign(S.tu,{name:'김민지',school:'경희대학교',major:'산업경영공학과',grade:'3학년',age:'22',gender:'여',bank:'국민은행',acct:'12345678901',
   road:'경기 수원시 영통구 청명로 21',jibun:'영통동 1012-3',city:'수원시',gu:'영통구',dong:'영통동',area:'영통동',intro:'참을성이 좋아요. 같은 걸 열 번 물어보셔도 웃으면서 다시 알려드려요.',
-  wdays:['수','토'],times:['14:00','16:00'],topics:['taxi','kiosk','kakao'],phone:'010-1234-5678',phoneOk:true,crime:'범죄경력회보서_정부24.pdf',photo:'sample',approved:true,linked:true,rv:{avg:'4.8',n:3}});
+  wdays:['수','토'],times:['14:00','16:00'],topics:['taxi','kiosk','kakao'],phone:'010-1234-5678',phoneOk:true,photo:'sample',approved:true,linked:true,rv:{avg:'4.8',n:3}});
  S.tPast=[{who:'오말순',day:TODAYN-6,dur:60,topics:['kiosk'],next:'카드 결제 단계만 한 번 더'},{who:'이정자',day:TODAYN-11,dur:90,topics:['kakao'],next:'영상통화 받는 법'},{who:'최길순',day:TODAYN-12,dur:60,topics:['taxi'],next:'번호판 확인'},{who:'정옥희',day:TODAYN-12,dur:60,topics:['taxi'],next:'도착지 검색'},{who:'한영희',day:TODAYN-12,dur:60,topics:['kiosk'],next:'포장 고르기'}];
  S.tUp=[{who:'김복순',day:TODAYN+8,time:'14:00',place:'영통역 앞 카페'},{who:'박영자',day:TODAYN+10,time:'12:00',place:'매탄동 주민센터'}];
  S.money=[{d:mdot(TODAYN-11),who:'이정자',dur:90,st:'입금 완료'},{d:mdot(TODAYN-6),who:'오말순',dur:60,st:'입금 완료'}];
@@ -2231,14 +2230,13 @@ document.addEventListener('change',e=>{const id=e.target.id;
   if(am[2]==='city'){o.city=v;o.gu=Object.keys(ADDR[v])[0];o.dong=ADDR[v][o.gu][0]}
   if(am[2]==='gu'){o.gu=v;o.dong=ADDR[o.city][v][0]}
   if(am[2]==='dong')o.dong=v;
-  o.area=o.dong+(o.apt?' '+o.apt.split(' ')[0]:'');if(am[1]==='sr')setHome();render()}if(id==='tu-bank')S.tu.bank=e.target.value;if(id==='tu-grade')S.tu.grade=e.target.value;
- if(id==='tu-crime'&&e.target.files[0]){S.tu.crime=e.target.files[0].name;render();toast('범죄경력회보서를 올렸어요')}});
+  o.area=o.dong+(o.apt?' '+o.apt.split(' ')[0]:'');if(am[1]==='sr')setHome();render()}if(id==='tu-bank')S.tu.bank=e.target.value;if(id==='tu-grade')S.tu.grade=e.target.value;});
 
 /* ===================== demo rail ===================== */
 const reqAccept=()=>{if(!S.req||S.req.st!=='wait')return;S.req.st='ok';S.accepted=true;clearTimeout(SC._w);SC._w=null;
  noti('예약 수락',tutor(S.req.tid).name+' 프렌드가 수업 요청을 수락했어요. 결제하면 확정돼요');if(['wait','home'].includes(S.screen)){render();if(S.screen==='wait')speak('프렌드가 수업을 수락했어요. 결제하기를 눌러주세요')}};
 const reqDecline=()=>{if(!S.req||S.req.st==='no')return;S.req.st='no';S.accepted=false;clearTimeout(SC._w);SC._w=null;noti('예약 거절',tutor(S.req.tid).name+' 프렌드가 이번 요청은 어렵대요. 다른 프렌드를 추천해 드려요');if(['wait','home'].includes(S.screen))render()};
-const seedBooking=()=>{S.tid='t1';S.day=TODAYN+4;S.slot='14:00';S.place='cafe';S.dur=60;S.accepted=true;S.paid=true;S.booking={tid:'t1',day:TODAYN+4,slot:'14:00',place:'cafe',dur:60}};
+const seedBooking=()=>{S.tid='t1';S.day=TODAYN+4;S.slot='14:00';S.place='cafe';S.dur=60;S.accepted=true;S.paid=true;S.booking={tid:'t1',day:TODAYN+4,slot:'14:00',place:'home',dur:60}};
 render();
 </script>
 
@@ -2423,8 +2421,8 @@ const _detail=SC.detail;
 SC.detail=()=>{let h=_detail();const t=tutor(S.tid);
  if(S.day){const fd=friendDay(t,S.day);const full=(t.full||{})[S.day]||[];
   const head=fd?`<div class="sec">${mdw(S.day)} · 프렌드가 열어둔 시간</div>
-   <p class="small muted" style="margin:0">${I('check')} 이 시간은 프렌드가 미리 열어둔 시간이라 <b>바로 수락</b>돼요. 기다리지 않고 결제로 넘어가요</p>
-   <div class="slots">${t.slots.map(s=>`<button class="slot${S.slot===s&&!S.want?' on':''}" data-a="slot" data-v="${s}" ${full.includes(s)?'disabled':''}>${s}<span class="inst">⚡ 바로 수락</span></button>`).join('')}</div>`:`<div class="sec">${mdw(S.day)}</div><p class="small muted" style="margin:0">프렌드가 열어두지 않은 날이에요. 원하는 시간을 골라 요청해 보세요</p>`;
+   <p class="small muted" style="margin:0">${I('check')} 프렌드가 미리 열어둔 시간이라 수락을 기다리지 않아요. 결제하면 <b>바로 확정</b>돼요</p>
+   <div class="slots">${t.slots.map(s=>`<button class="slot${S.slot===s&&!S.want?' on':''}" data-a="slot" data-v="${s}" ${full.includes(s)?'disabled':''}>${s}<span class="inst">⚡ 바로 확정</span></button>`).join('')}</div>`:`<div class="sec">${mdw(S.day)}</div><p class="small muted" style="margin:0">프렌드가 열어두지 않은 날이에요. 원하는 시간을 골라 요청해 보세요</p>`;
   const others=HOURS.filter(x=>!(fd&&t.slots.includes(x)));
   const want=`<div class="want-box"><button class="want-btn" data-a="want-open">${S.wantOpen?'원하는 시간 요청 닫기':'원하는 시간이 따로 있어요'}</button>
    ${S.wantOpen?`<p class="small" style="margin:0">고른 시간으로 <b>예약 요청</b>을 보내요. 프렌드가 확인하고 수락하면 결제할 수 있어요 (보통 24시간 안에 답이 와요). 다른 날짜도 달력에서 고를 수 있어요</p>
@@ -2436,7 +2434,7 @@ SC.detail=()=>{let h=_detail();const t=tutor(S.tid);
  return h};
 const _place=SC.place;
 SC.place=()=>{let h=_place();
- if(!S.want)h=h.replace('<footer class="cta">',`<footer class="cta"><p class="small" style="margin:0;text-align:center">⚡ 프렌드가 열어둔 시간이라 <b>바로 수락</b>돼요. 다음은 결제예요</p>`).replace('>예약 요청 보내기<','>바로 예약하기<');
+ if(!S.want)h=h.replace('<footer class="cta">',`<footer class="cta"><p class="small" style="margin:0;text-align:center">⚡ 프렌드가 열어둔 시간이라 수락을 기다리지 않아요. 결제하면 <b>바로 확정</b>돼요</p>`).replace('>예약 요청 보내기<','>바로 예약하기<');
  return h};
 const _send=A['send-req'];
 A['send-req']=async()=>{const inst=!S.want;const ok=await _send({inst});if(!ok)return;
@@ -2447,14 +2445,14 @@ A['send-req']=async()=>{const inst=!S.want;const ok=await _send({inst});if(!ok)r
   else if(S.req.rid)reqUpdate(S.req.rid,{st:'ok',inst:true,updated:Date.now()},false);
   reqAccept();S.accepted=true;S.hist=['home'];S.screen='pay';render();
   /* 열어둔 시간은 '요청 수락'이 아니라 바로 예약이라 알림 문구를 맞춤 */
-  noti('바로 예약',tutor(S.req.tid).name+' 프렌드가 열어둔 시간이라 바로 잡혔어요. 결제하면 수업이 확정돼요')}};
+  noti('바로 확정',tutor(S.req.tid).name+' 프렌드가 열어둔 시간이라 수락을 기다리지 않아요. 결제하면 수업이 바로 확정돼요')}};
 /* 홈 카드: 바로 수락된 요청 표시 */
 const _home=SC.home;
 /* 프렌드 쪽: 열어둔 시간에 바로 들어온 예약 (시연) */
 A['t-instreq']=()=>{const r=sampleReq();S.tc={...r,st:'pay',inst:true};tnoti('바로 수락',`${r.who} 배움님이 열어두신 시간에 예약했어요. 결제를 기다려요`);S.hist=[];S.screen='thome';render()};
 const _thome=SC.thome;
 SC.thome=()=>{let h=_thome();
- if(S.tc&&S.tc.inst&&S.tc.st==='pay')h=h.replace('수락했어요 · 결제 기다리는 중','⚡ 열어둔 시간이라 바로 수락됐어요 · 결제 기다리는 중');
+ if(S.tc&&S.tc.inst&&S.tc.st==='pay')h=h.replace('수락했어요 · 결제 기다리는 중','⚡ 바로수락 · 열어둔 시간이라 따로 확인 없이 잡혔어요 · 결제 기다리는 중');
  h=h.replace(/(data-a="t-newreq"[^>]*>[^<]*<\/button>)/,`$1<button data-a="t-instreq">바로 수락 예약 받기 ▶</button>`);
  return h};
 
@@ -2462,13 +2460,13 @@ SC.thome=()=>{let h=_thome();
 let CK=null;
 const _pay=A.pay;
 A.pay=()=>{CK={step:'review',card:0,agree:false,pin:''};drawCk()};
-const amt=()=>DUR[S.dur].p;
+const amt=()=>feeOf(S.dur,S.pair);
 function drawCk(){let el=document.querySelector('.pyw');if(!CK){if(el)el.remove();return}
  if(!el){el=document.createElement('div');el.className='pyw';el.setAttribute('role','dialog');el.setAttribute('aria-label','결제');phone().appendChild(el)}
  const t=tutor(S.tid);const isCard=S.method.includes('카드');const cards=[['연습카드','····0000'],['연습카드 (한도 초과)','····1111']];let b='';
  if(CK.step==='review')b=`<div class="ck-h"><b>결제하기</b><button class="ck-x" data-a="ck-close" aria-label="닫기">${I('x')}</button></div>
   <div><div class="small muted">결제할 금액</div><div class="ck-amt">${won(amt())}</div></div>
-  <div class="ck-row"><span>상품</span><b>배프 1:1 수업 · ${DUR[S.dur].l}</b></div>
+  <div class="ck-row"><span>상품</span><b>배프 ${S.pair?'2:1':'1:1'} 수업 · ${durL(S.dur,false)}</b></div>
   <div class="ck-row"><span>프렌드</span><b>${t.name} (${t.school})</b></div>
   <div class="ck-row"><span>일시</span><b>${when(S.day,range(S.slot,S.dur))}</b></div>
   <div class="ck-row"><span>결제 방법</span><b>${S.method}</b></div>
@@ -2510,15 +2508,14 @@ if(typeof window.TXH==='undefined')window.TXH={
  pay:x=>'요금을 확인하고 "결제 확인"을 눌러요.',
  done:x=>''};
 if(typeof window.startTaxi!=='function')window.startTaxi=function(m){S.tx={step:'map',mission:m?'ajou':null,q:'',dest:null,car:'일반',listening:false,hints:0,mist:0,t0:Date.now(),res:null};go('taxi')};
-Object.assign(S.skills,{kakao:{score:20,last:'아직 연습 전',steps:{room:true,photo:false,send:false,call:false,end:false}},hosp:{score:40,last:'아직 연습 전',steps:{find:true,doctor:true,date:false,sym:false,book:false}},train:{score:20,last:'아직 연습 전',steps:{station:true,ppl:false,pick:false,seat:false,pay:false}}},{});
+Object.assign(S.skills,{kakao:{score:0,last:'아직 연습 전',steps:{room:false,photo:false,send:false,call:false,end:false}},hosp:{score:0,last:'아직 연습 전',steps:{find:false,doctor:false,date:false,sym:false,book:false}},train:{score:0,last:'아직 연습 전',steps:{station:false,ppl:false,pick:false,seat:false,pay:false}}},{});
 const PR=[['taxi','택시 부르기','taxi','var(--butter)'],['kiosk','키오스크 주문','cup','var(--sky)'],['kakao','카톡 사진·영상통화','chat','#FFF1A8'],['hosp','병원 예약','cross','#D6F0E4'],['train','기차표 예매','train','#DCE7F7']];
-const XK={kakao:'kakaotalk',hosp:'hospital',train:'train'};
+const XK={kakao:'kakaotalk',hosp:'hospital',train:'train',kiosk:'kiosk'};   /* kiosk: BAEP_KIOSK_URL 이 비어 있을 때 쓰는 앱 안 키오스크 연습 */
 const prBtn=(k,m)=>k==='kiosk'?`data-a="cwprac" data-v="${m}"`:XK[k]?`data-a="xprac" data-v="${k}-${m}"`:`data-a="practice" data-v="${k}-${m}"`;
 SC.practice=()=>{const mine=S.sr.topics||[];const list=PR.slice().sort((a,b)=>(mine.includes(b[0])?1:0)-(mine.includes(a[0])?1:0));
  return topbar()+`<main class="body">
  <h2 class="q">혼자 연습하기</h2>
  ${S.paid?'':`<div class="lockcard"><span class="lk-ic">${I('lock')}</span><b>수업을 결제하면 열려요</b><p>혼자 연습은 프렌드와 수업을 예약하고 결제한 배움님만 쓸 수 있어요. 수업에서 배운 것을 집에서 다시 해보는 기능이에요.</p><button class="btn y" data-a="go-reset" data-v="list">우리 동네 프렌드 찾기</button></div>`}
- <div class="note">실제 앱·기계와 똑같은 순서로 연습해요. 잘못 눌러도 택시가 오거나 돈이 나가지 않으니 마음 편히 눌러보세요.</div>
  <div class="${S.paid?'':'locked'}" ${S.paid?'':'aria-hidden="true"'} style="display:flex;flex-direction:column;gap:.8em">
  ${list.map(([k,t,i,c])=>`<div class="pr-card"><div class="pr-top"><span class="pi" style="background:${c}">${I(i)}</span><b>${t}${mine.includes(k)?'<span class="pr-mine">배울 것</span>':''}</b><span class="pr-pct">숙지도 ${pct(k)}%</span></div>
   <div class="pr-bar"><i style="width:${pct(k)}%"></i></div>
@@ -2606,7 +2603,8 @@ const _prac2=A.practice;A.practice=v=>{const[k,m]=String(v).split('-');if(k==='t
 
 /* ---------- 5. 안내 말풍선 ---------- */
 let CO=null;
-function coach(list,key){key=(S.me||'guest')+':'+key;if(MODE!=='app'||SEEN[key]||CO)return;
+function coach(list,key){return;   /* 피드백: '여기를 누르세요' 같은 안내 말풍선은 띄우지 않아요 */
+ key=(S.me||'guest')+':'+key;if(MODE!=='app'||SEEN[key]||CO)return;
  const c=CO={key,list,i:0,screen:S.screen,ready:false};
  const done=()=>{document.querySelector('.co')?.remove();if(CO===c)CO=null;seen(key)};
  c.show=()=>{if(CO!==c)return;document.querySelector('.co')?.remove();const it=list[c.i];const el=[...phone().querySelectorAll(it.sel)].find(e=>e.offsetParent);
@@ -2634,7 +2632,7 @@ function guides(){if(MODE!=='app')return;const sc=S.screen;
   {sel:'.want-btn',text:'<b>원하는 시간이 없으면</b><br>여기를 눌러 원하는 날짜·시간으로 요청할 수 있어요. 이때는 프렌드가 수락할 때까지 기다려요'}],'g_detail');
  if(sc==='thome'&&ths()==='first'&&S.tu.approved)coach([
   {sel:'.hello, .r-hero',text:'<b>승인이 끝났어요</b><br>이제 배움님 앱에 내 프로필이 보여요. 요청이 오면 이 화면과 알림으로 알려드려요'},
-  {sel:'[data-a="t-edit"], [data-v="tguide"]',text:'<b>열어둔 시간에는 바로 수락돼요</b><br>등록할 때 고른 요일·시간에 들어온 예약은 자동으로 수락돼요. 다른 시간 요청만 직접 수락·거절해요'}],'g_thome');
+  {sel:'[data-a="t-edit"], [data-v="tguide"]',text:'<b>열어둔 시간은 바로수락</b><br>등록할 때 고른 요일·시간에 들어온 예약은 자동으로 확정돼요. 다른 날짜 요청만 가능한지 확인하고 수락하기를 눌러요'}],'g_thome');
 }
 
 /* 로그아웃하면 이 폰에 남은 '내 프렌드 카드'를 지워서, 같은 폰으로 배움님 계정에 들어가도 목록에 두 번 뜨지 않게 */
@@ -2674,7 +2672,7 @@ SC.c_link=()=>cBar()+`<main class="body">
 SC.c_home=()=>{const t=S.child.tab;let b='';
  if(t==='home'){const k=cBook();const tt=k&&tutor(k.tid);const ord=cOrder();
   b=`<h2 class="q" style="margin:0">${cPar()} 배움 현황</h2>
-  ${k&&k.st==='pay'?`<div class="card c-due"><span class="c-pill">결제 요청</span><b>${cPar()}이 수업 결제를 부탁하셨어요</b><span class="small">${when(k.day,range(k.slot,k.dur||60))} · ${tt.name} 프렌드 · ${won(DUR[k.dur||60].p)}</span><button class="btn y" data-a="c-go" data-v="c_pay">결제하러 가기</button></div>`:''}
+  ${k&&k.st==='pay'?`<div class="card c-due"><span class="c-pill">결제 요청</span><b>${cPar()}이 수업 결제를 부탁하셨어요</b><span class="small">${when(k.day,range(k.slot,k.dur||60))} · ${tt.name} 프렌드 · ${won(feeOf(k.dur||60,k.pair))}</span><button class="btn y" data-a="c-go" data-v="c_pay">결제하러 가기</button></div>`:''}
   <div class="card c-next"><b>다음 수업</b>${k?`<div class="c-when">${when(k.day,range(k.slot,k.dur||60))}</div><div class="small muted">${tt.name} 프렌드 (${tt.school}) · ${plT(k.place)}</div><span class="c-st ${k.st}">${{pay:'결제 기다리는 중',wait:'프렌드 수락 기다리는 중',ok:'확정됐어요'}[k.st]}</span>`
    :`<span class="muted">예약된 수업이 없어요</span><button class="btn ghost sm" data-a="c-nudge">${cPar()}께 다음 수업 권하기</button>`}</div>
   <div class="card c-week"><div class="c-row"><b>혼자 연습</b><button class="mini" data-a="c-cheer">칭찬 보내기</button></div>${cBars(ord.slice(0,3))}<button class="link" data-a="c-tab" data-v="report">5가지 모두 보기 ›</button></div>
@@ -2688,22 +2686,22 @@ SC.c_home=()=>{const t=S.child.tab;let b='';
   <div class="row2"><button class="btn ghost sm" data-a="c-copy">리포트 링크 복사</button><button class="btn b sm" data-a="c-nudge">다음 수업 권하기</button></div>`}
  if(t==='pays'){const P=cPays();
   b=`<h2 class="q" style="margin:0">결제 내역</h2>
-  ${P.length?`<div class="card c-pays">${P.map(p=>`<div><span><b>${p.date}</b><small class="muted">${tutor(p.tid).name} 프렌드 · ${DUR[p.dur].l}</small></span><span class="r"><b class="tabnum">${won(DUR[p.dur].p)}</b><small class="${S.child.paidKeys.includes(p.key)?'c-me':'muted'}">${S.child.paidKeys.includes(p.key)?'자녀분 결제':'결제 완료'}</small></span></div>`).join('')}</div>`:`<div class="empty">아직 결제한 수업이 없어요</div>`}
+  ${P.length?`<div class="card c-pays">${P.map(p=>`<div><span><b>${p.date}</b><small class="muted">${tutor(p.tid).name} 프렌드 · ${durL(p.dur,p.pair)}</small></span><span class="r"><b class="tabnum">${won(feeOf(p.dur,p.pair))}</b><small class="${S.child.paidKeys.includes(p.key)?'c-me':'muted'}">${S.child.paidKeys.includes(p.key)?'자녀분 결제':'결제 완료'}</small></span></div>`).join('')}</div>`:`<div class="empty">아직 결제한 수업이 없어요</div>`}
   <div class="note small">수업 하루 전까지 취소하면 전액, 당일 취소는 50% 환불돼요. 환불은 결제한 수단으로 돌아가요.</div>`}
  return cBar()+cTabs()+`<main class="body">${b}${cDemo()}</main>`};
 
 SC.c_pay=()=>{const k=S.child.req;if(!k)return SC.c_home();const t=tutor(k.tid);const methods=['카카오페이','토스페이','카카오뱅크','신용·체크카드'];
  return cBar()+`<main class="body">
  <h2 class="q" style="margin:0">${cPar()}의<br>수업료를 결제해요</h2>
- <div class="card sum"><div><dt>배우실 분</dt><dd>${cPar()}</dd></div><div><dt>프렌드</dt><dd>${t.name} (${t.school})</dd></div><div><dt>일시</dt><dd>${when(k.day,range(k.slot,k.dur))}</dd></div><div><dt>장소</dt><dd>${plT(k.place)}</dd></div><div style="border-top:1px solid var(--line);padding-top:.5em"><dt>수업료</dt><dd class="tabnum" style="font-size:1.25em">${won(DUR[k.dur].p)}</dd></div></div>
+ <div class="card sum"><div><dt>배우실 분</dt><dd>${cPar()}</dd></div><div><dt>프렌드</dt><dd>${t.name} (${t.school})</dd></div><div><dt>일시</dt><dd>${when(k.day,range(k.slot,k.dur))}</dd></div><div><dt>장소</dt><dd>${plT(k.place)}</dd></div><div style="border-top:1px solid var(--line);padding-top:.5em"><dt>수업료</dt><dd class="tabnum" style="font-size:1.25em">${won(feeOf(k.dur,k.pair))}</dd></div></div>
  <div class="sec">결제 방법</div>${methods.map(m=>`<button class="opt${S.method===m?' on':''}" data-a="method" data-v="${m}"><span class="oi">${I(m.includes('카드')?'card':'won')}</span><span><b>${m}</b></span></button>`).join('')}
  <button class="link" data-a="c-skip" style="align-self:center">이번엔 결제하지 않을게요</button>
  ${cDemo()}
- </main><footer class="cta"><button class="btn y" data-a="c-paynow">${won(DUR[k.dur].p)} 결제하기</button></footer>`};
+ </main><footer class="cta"><button class="btn y" data-a="c-paynow">${won(feeOf(k.dur,k.pair))} 결제하기</button></footer>`};
 
 SC.c_paid=()=>{const b=S.booking;const t=b&&tutor(b.tid);return cBar()+`<main class="body">
  <div class="result-hd"><div class="okmark">${I('check')}</div><h2 class="q">결제를 마쳤어요</h2><p class="sub" style="margin:0">${cPar()}의 수업이 확정됐어요.<br>${cPar()}께 확정 문자가 갔어요.</p></div>
- ${b?`<div class="card sum"><div><dt>일시</dt><dd>${when(b.day,range(b.slot,b.dur||60))}</dd></div><div><dt>프렌드</dt><dd>${t.name} 프렌드</dd></div><div><dt>장소</dt><dd>${plT(b.place)}</dd></div><div><dt>결제 금액</dt><dd class="tabnum">${won(DUR[b.dur||60].p)}</dd></div></div>`:''}
+ ${b?`<div class="card sum"><div><dt>일시</dt><dd>${when(b.day,range(b.slot,b.dur||60))}</dd></div><div><dt>프렌드</dt><dd>${t.name} 프렌드</dd></div><div><dt>장소</dt><dd>${plT(b.place)}</dd></div><div><dt>결제 금액</dt><dd class="tabnum">${won(feeOf(b.dur||60,b.pair))}</dd></div></div>`:''}
  <div class="note small">수업이 끝나면 프렌드 메모와 성과 리포트를 이 번호로 보내드려요.</div>
  ${cDemo()}
  </main><footer class="cta"><button class="btn b" data-a="c-go" data-v="c_home">${cPar()} 현황 보기</button></footer>`};
@@ -2736,7 +2734,7 @@ SC.pay=()=>{if(!S.sr.byChild||!DEMO_MODE)return _scPay();   /* '자녀에게 부
   <footer class="cta"><button class="btn b" data-a="child-send">자녀분께 결제 요청 보내기</button></footer>`)};
 A.payer=v=>{S.payer=v==='child'?'child':'self';if(S.payer==='self')S.childSent=false;render()};
 A['child-send']=()=>{const re=S.childSent;S.childSent=true;S.child.sent=true;S.child.req={tid:S.tid,day:S.day,slot:S.slot,place:S.place,dur:S.dur};
- const t=tutor(S.tid);S.ad.smsLog.push({time:mslash(TODAYN)+' '+new Date().toTimeString().slice(0,5),to:'자녀 ('+S.sr.name+')',ph:cPh(),kind:'결제 요청',body:`[배프] ${S.sr.name} 님이 ${when(S.day,S.slot)} ${t.name} 프렌드 수업 결제를 부탁하셨어요. ${won(DUR[S.dur].p)} · 링크에서 결제해 주세요`});
+ const t=tutor(S.tid);S.ad.smsLog.push({time:mslash(TODAYN)+' '+new Date().toTimeString().slice(0,5),to:'자녀 ('+S.sr.name+')',ph:cPh(),kind:'결제 요청',body:`[배프] ${S.sr.name} 님이 ${when(S.day,S.slot)} ${t.name} 프렌드 수업 결제를 부탁하셨어요. ${won(feeOf(S.dur,S.pair))} · 링크에서 결제해 주세요`});
  render();toast(re?'결제 요청 문자를 다시 보냈어요':'자녀분께 결제 요청 문자를 보냈어요')};
 /* 자녀 연결 켜기 → 연결 문자 */
 A['child-link']=()=>{if(S.sr.byChild){S.sr.byChild=false;S.child.linked=false;if(S.payer==='child')S.payer='self';render();toast('자녀 연결을 껐어요');return}
@@ -2761,7 +2759,7 @@ const tossOn=()=>PAYC.mode!=='off'&&MODE==='app'&&!KIOSK&&!!PAYC.clientKey&&!!WO
 let TP=null,TP_LAST=null;
 const tpLoad=()=>window.TossPayments?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://js.tosspayments.com/v2/standard';s.onload=ok;s.onerror=()=>no(new Error('sdk'));document.head.appendChild(s)});
 const tpOrder=()=>'baep-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
-const tpRows=o=>o.rows||(o.kind==='lesson'?(()=>{const t=tutor(S.tid)||{name:''};return [['상품',`배프 1:1 수업 · ${DUR[S.dur].l}`],['프렌드 · 일시',`${t.name} · ${when(S.day,S.slot)}`]]})():[]);
+const tpRows=o=>o.rows||(o.kind==='lesson'?(()=>{const t=tutor(S.tid)||{name:''};return [['상품',`배프 ${S.pair?'2:1':'1:1'} 수업 · ${durL(S.dur,false)}`],['프렌드 · 일시',`${t.name} · ${when(S.day,S.slot)}`]]})():[]);
 function tpDraw(){let el=document.querySelector('.pyw.tp');if(!TP){if(el)el.remove();return}
  if(TP.note){if(el)el.remove();el=document.createElement('div');el.className='pyw tp';el.setAttribute('role','dialog');phone().appendChild(el);el.innerHTML=`<div class="ck-s">${TP.note}</div>`;return}
  if(!el){el=document.createElement('div');el.className='pyw tp';el.setAttribute('role','dialog');el.setAttribute('aria-label','결제');phone().appendChild(el);
@@ -2800,9 +2798,9 @@ A['tp-go']=async()=>{if(!TP||!TP.w||TP.busy)return;TP.busy=true;TP.err='';tpDraw
  catch(e){console.warn('toss req',e);if(TP){TP.busy=false;TP.err=e&&/CANCEL/.test(e.code||'')?'':((e&&e.message)||'결제를 시작하지 못했어요');tpDraw()}}};
 /* 1:1 수업 결제: 진짜 요청(Firestore)이면 진짜 결제창 → 서버 승인, 아니면(시연) 연습 결제창 */
 const remoteLesson=()=>!!(S.req&&S.req.remote&&S.req.rid);
-const lessonName=()=>{const t=tutor(S.tid)||{name:''};return `배프 1:1 수업 · ${t.name} 프렌드 (${DUR[S.dur].l})`};
-const _ckPay=A.pay;A.pay=()=>{if(remoteLesson()){if(S.req.st!=='ok'){toast(AUTH_MSG.NOT_PAYABLE,3000);return}window.BAEP_TOSS_PAY({amount:S.req.amount||DUR[S.dur].p,orderName:lessonName(),kind:'lesson',refId:S.req.rid,who:'self'});return}_ckPay()};
-const _cPayNow=A['c-paynow'];A['c-paynow']=()=>{const k=S.child.req;if(!k)return;if(remoteLesson()){if(S.req.st!=='ok'){toast(AUTH_MSG.NOT_PAYABLE,3000);return}Object.assign(S,{tid:k.tid,day:k.day,slot:k.slot,place:k.place,dur:k.dur});window.BAEP_TOSS_PAY({amount:S.req.amount||DUR[S.dur].p,orderName:lessonName(),kind:'lesson',refId:S.req.rid,who:'child'});return}_cPayNow()};
+const lessonName=()=>{const t=tutor(S.tid)||{name:''};return `배프 ${S.pair?'2:1':'1:1'} 수업 · ${t.name} 프렌드 (${durL(S.dur,false)})`};
+const _ckPay=A.pay;A.pay=()=>{if(remoteLesson()){if(S.req.st!=='ok'){toast(AUTH_MSG.NOT_PAYABLE,3000);return}window.BAEP_TOSS_PAY({amount:S.req.amount||feeOf(S.dur,S.pair),orderName:lessonName(),kind:'lesson',refId:S.req.rid,who:'self'});return}_ckPay()};
+const _cPayNow=A['c-paynow'];A['c-paynow']=()=>{const k=S.child.req;if(!k)return;if(remoteLesson()){if(S.req.st!=='ok'){toast(AUTH_MSG.NOT_PAYABLE,3000);return}Object.assign(S,{tid:k.tid,day:k.day,slot:k.slot,place:k.place,dur:k.dur});window.BAEP_TOSS_PAY({amount:S.req.amount||feeOf(S.dur,S.pair),orderName:lessonName(),kind:'lesson',refId:S.req.rid,who:'child'});return}_cPayNow()};
 /* 서버 승인 뒤: 결제 상태는 서버가 쓴 문서(paid:true)로만 확인해요 */
 window.BAEP_WAIT_PAID=(path,ms)=>new Promise(async res=>{const db=await myDB();if(!db){res(null);return}let un=null,fin=false;
  const end=v=>{if(fin)return;fin=true;clearTimeout(t);try{un&&un()}catch(e){}res(v)};const t=setTimeout(()=>end(null),ms||20000);
@@ -3064,4 +3062,5 @@ addEventListener('resize',layout);layout();
 </script>
 <script src="feat-auth.js"></script>
 <script src="feat-outing.js"></script>
+<script src="feat-feedback.js"></script>
 </body></html>

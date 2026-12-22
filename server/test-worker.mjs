@@ -1011,7 +1011,7 @@ await test('결제(수업) : 남의 요청 403 · 수락 전 409 · 금액 다�
   r = await post('/pay/confirm', payBody(20000), mom);
   eq([r.status, r.j.code], [400, 'BAD_AMOUNT'], '문서에 금액이 없음');
   seedLesson();
-  r = await post('/pay/confirm', payBody(60000), mom);
+  r = await post('/pay/confirm', payBody(90000), mom);
   eq([r.status, r.j.code], [400, 'BAD_AMOUNT'], '수업에 나들이 금액');
   r = await post('/pay/confirm', payBody(20000, { refId: 'nothere' }), mom);
   eq([r.status, r.j.code], [404, 'REF_NOT_FOUND']);
@@ -1079,26 +1079,26 @@ await test('결제 : 승인은 됐는데 기록이 실패하면 ok:true + record
   eq([status, j.ok, j.recorded], [200, true, false]);
 });
 
-await test('결제(나들이) : 금액 = 60,000 × (1+동반자) · 본인 신청만', async () => {
+await test('결제(나들이) : 금액 = 30,000 × (1+동반자) · 본인 신청만', async () => {
   const body = (amount) => payBody(amount, { kind: 'outing', refId: 'o1_mom1', orderId: 'baep-OUT_000001' });
   const mom = { headers: bearer(await memberToken('mom1')) };
   put('baep_outing_apps/o1_mom1', { acct: 'mom1', oid: 'o1', companions: [{ name: '이순자' }] });
-  let r = await post('/pay/confirm', body(60000), mom);
+  let r = await post('/pay/confirm', body(30000), mom);
   eq([r.status, r.j.code], [400, 'BAD_AMOUNT'], '동반자 1명이면 2인 요금');
-  r = await post('/pay/confirm', body(120000), { headers: bearer(await memberToken('other1')) });
+  r = await post('/pay/confirm', body(60000), { headers: bearer(await memberToken('other1')) });
   eq([r.status, r.j.code], [403, 'NOT_OWNER']);
-  r = await post('/pay/confirm', body(120000), mom);
+  r = await post('/pay/confirm', body(60000), mom);
   eq([r.status, r.j.ok], [200, true]);
   const a = doc('baep_outing_apps/o1_mom1');
-  eq([a.paid, a.orderId, a.amount], [true, 'baep-OUT_000001', 120000]);
+  eq([a.paid, a.orderId, a.amount], [true, 'baep-OUT_000001', 60000]);
   eq(doc('baep_payments/baep-OUT_000001').kind, 'outing');
   // 혼자, 예전 모양(comp 하나)
   put('baep_outing_apps/o2_mom1', { acct: 'mom1', oid: 'o2' });
-  eq((await post('/pay/confirm', payBody(60000, { kind: 'outing', refId: 'o2_mom1', orderId: 'baep-OUT_000002' }), mom)).status, 200);
+  eq((await post('/pay/confirm', payBody(30000, { kind: 'outing', refId: 'o2_mom1', orderId: 'baep-OUT_000002' }), mom)).status, 200);
   put('baep_outing_apps/o3_mom1', { acct: 'mom1', oid: 'o3', comp: { name: '남편' } });
-  eq((await post('/pay/confirm', payBody(120000, { kind: 'outing', refId: 'o3_mom1', orderId: 'baep-OUT_000003' }), mom)).status, 200);
+  eq((await post('/pay/confirm', payBody(60000, { kind: 'outing', refId: 'o3_mom1', orderId: 'baep-OUT_000003' }), mom)).status, 200);
   put('baep_outing_apps/o4_mom1', { acct: 'mom1', oid: 'o4', companions: [1, 2, 3, 4] });
-  eq((await post('/pay/confirm', payBody(240000, { kind: 'outing', refId: 'o4_mom1', orderId: 'baep-OUT_000004' }), mom)).j.code, 'BAD_AMOUNT', '5명은 안 돼요');
+  eq((await post('/pay/confirm', payBody(150000, { kind: 'outing', refId: 'o4_mom1', orderId: 'baep-OUT_000004' }), mom)).j.code, 'BAD_AMOUNT', '5명은 안 돼요');
 });
 
 await test('결제 : 시크릿 키가 없으면 500 NO_KEY / 예전 ALLOWED_ORIGIN 변수도 읽어요', async () => {

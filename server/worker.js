@@ -61,7 +61,7 @@ const LESSON_AMOUNTS = new Set([
   30000, // 2:1 부부 수업 60분
   40000, // 2:1 부부 수업 90분
 ]);
-const OUTING_PRICE = 60000; // 나들이 1인 2시간 (시간당 30,000원 × 2시간)
+const OUTING_PRICE = 30000; // 나들이 1인 참가비 (2시간 · 앱 feat-outing.js 의 PRICE_PER_PERSON 과 같아요)
 const OUTING_MAX_PEOPLE = 4; // 신청자 1명 + 동반자 최대 3명
 /* 금액 조작을 막으려고, 아래 목록에 있는 금액만 승인해요 (예약 문서와 한 번 더 맞춰 봐요). */
 const ALLOWED_AMOUNTS = new Set([...LESSON_AMOUNTS, ...Array.from({ length: OUTING_MAX_PEOPLE }, (_, i) => OUTING_PRICE * (i + 1))]);

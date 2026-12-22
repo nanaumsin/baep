@@ -19,6 +19,11 @@ window.BAEP_MODE = 'demo';
     JavaScript SDK 도메인에 https://nanaumsin.github.io 와 https://appassets.androidplatform.net 를 등록해야 지도가 떠요) */
 window.BAEP_KAKAO_JS_KEY = '1ed386eca684069e65bad635e28a2636';
 
+/* 혼자 연습 › 키오스크 주문 연습 주소 (동림님 깃허브 키오스크 연습장)
+   주소를 넣으면 앱 안에서 그 페이지를 열어요. 비워 두면 앱에 들어 있는 키오스크 연습(practice.html)으로 열어요.
+   예) 'https://아이디.github.io/저장소이름/' */
+window.BAEP_KIOSK_URL = '';
+
 (function () {
   var m = window.BAEP_MODE === 'live' ? 'live' : 'demo';
   window.BAEP_MODE = m;
