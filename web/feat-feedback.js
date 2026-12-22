@@ -126,13 +126,17 @@ const _reset=A['addr-reset'];A['addr-reset']=p=>{AK[p]=null;_reset(p)};
 A.cwprac=v=>{if(!S.paid){A['prac-locked']();return}const url=String(window.BAEP_KIOSK_URL||'').trim();
  if(!url){A.xprac('kiosk-'+(v==='m'?'m':'f'));return}
  S.ad.practiceRuns++;document.querySelector('.pxo')?.remove();
+ let src=url;try{const u=new URL(url,location.href);u.searchParams.set('mode',v==='m'?'practice':'test');u.searchParams.set('embed','1');src=u.href}catch(e){}
  const o=document.createElement('div');o.className='pxo tx';o.dataset.k='kiosk';
- o.innerHTML=`<div class="tx-bar"><b>키오스크 주문 연습</b><button class="tx-x" data-a="tx-exit">나가기</button></div><iframe title="키오스크 주문 연습" allow="autoplay; microphone" src="${E(url)}"></iframe>`;
+ o.innerHTML=`<div class="tx-bar"><b>키오스크 주문 연습</b><button class="tx-x" data-a="tx-exit">나가기</button></div><iframe title="키오스크 주문 연습" allow="autoplay; microphone" src="${E(src)}"></iframe>`;
  (PH()||document.body).appendChild(o)};
 /* 바깥 키오스크 연습장이 결과를 보내 주면 숙지도에 넣어요 ({type:'baepu:practice-result', kind:'kiosk', success, solo}) */
 addEventListener('message',e=>{const o=document.querySelector('.pxo.tx[data-k="kiosk"]');if(!o)return;const f=o.querySelector('iframe');if(!f||e.source!==f.contentWindow)return;
  const d=e.data;if(!d||typeof d!=='object'||d.kind!=='kiosk')return;
- if(d.type==='baepu:practice-result'){const s=S.skills.kiosk;if(s&&d.success===true){s.score=Math.min(100,s.score+(d.solo?15:6));s.last='방금 연습'}o.remove();render()}
+ if(d.type==='baepu:practice-result'){const s=S.skills.kiosk;if(s){s.last='방금 연습';
+  if(d.steps&&typeof d.steps==='object'&&s.steps)Object.keys(s.steps).forEach(k=>{if(d.steps[k]===true)s.steps[k]=true});
+  if(d.success===true)s.score=Math.min(100,s.score+(d.solo?15:6))}
+  S.ad.practiceRuns++;render()}   // 결과 화면은 연습장이 보여 줘요. 창은 '끝내기'(practice-exit)나 나가기로 닫혀요
  if(d.type==='baepu:practice-exit'){o.remove();render()}});
 
 /* ===================== 5. '누가 결제할까요?' 삭제 ===================== */
@@ -152,6 +156,11 @@ SC.detail=()=>{let h=_detail();if(!S.slot)return h;
  return h.replace(/(<div class="durs">[\s\S]*?<\/div>)(\s*<\/main>)/,`$1${seg}$2`)};
 A.pair=v=>{S.pair=v==='1';render()};
 
+/* ===================== 택시 연습 안내 (미션 = 아주대병원까지 따라 하기 · 자유 = 아무 장소나) ===================== */
+const _prac=SC.practice;
+SC.practice=()=>{let h=_prac();
+ return h.replace(/(<div class="pr-card"><div class="pr-top">[\s\S]*?<b>택시 부르기[\s\S]*?<b>미션 연습<\/b><small>)할 일을 따라 해요(<\/small>[\s\S]*?<b>자유 연습<\/b><small>)[^<]*(<\/small>)/,'$1아주대병원까지 따라 해요$2가고 싶은 곳 아무 데나$3')};
+
 /* ===================== 7. 장소 협의 ===================== */
 const TALK_STEPS=`<ol class="fb-steps"><li>지금 예약하고 결제해요</li><li>프렌드가 하루 안에 만날 곳을 제안해요 (배움님 댁 · 주민센터 · 복지관처럼 조용하고 사람이 있는 곳)</li><li>배움님이 <b>좋아요</b>를 누르면 장소가 정해져요. 다른 곳이 좋으면 다시 부탁할 수 있어요</li><li>수업 하루 전까지 정해지지 않으면 고객센터(1588-0000)가 전화로 도와드려요</li></ol>`;
 const _place=SC.place;
@@ -165,6 +174,22 @@ async function pullTalk(){const b=S.booking,t=PT();if(!t||!b.rid||t.st==='ok')re
  try{if(!b.remote){d=(typeof lreqAll==='function'?lreqAll():{})[b.rid]||null}
   else if(typeof myDB==='function'){const db=await myDB();if(db){const sn=await db.doc('baep_requests/'+b.rid).get();d=sn.exists?sn.data():null}}}catch(e){}
  if(!d)return;if(d.placeSt==='prop'&&d.placeProp&&(t.st!=='prop'||t.prop!==d.placeProp)){Object.assign(t,{st:'prop',prop:String(d.placeProp).slice(0,80)});try{noti('장소 제안',`프렌드가 '${t.prop}'에서 만나자고 했어요`)}catch(e){}render()}}
+/* 실시간 반영: 요청 문서를 지켜보다가 상대가 바꾸면 바로 화면에 넣어요
+   배움님: 프렌드의 제안(placeSt 'prop')  ·  프렌드: 배움님의 답(placeSt 'ok' / 'again') */
+let WT={key:'',un:null};
+function stopWatch(){if(WT.un){try{WT.un()}catch(e){}}WT={key:'',un:null}}
+function onTalkDoc(d){if(!d)return;
+ const b=S.booking,t=PT();
+ if(t&&b&&t.st!=='ok'&&d.placeSt==='prop'&&d.placeProp&&(t.st!=='prop'||t.prop!==d.placeProp)){Object.assign(t,{st:'prop',prop:String(d.placeProp).slice(0,80)});try{noti('장소 제안',`프렌드가 '${t.prop}'에서 만나자고 했어요`)}catch(e){}render();return}
+ const c=S.tc;if(c&&c.pk==='talk'&&c.talk){
+  if(d.placeSt==='ok'&&c.talk.st!=='ok'){c.talk={st:'ok',prop:String(d.place||c.talk.prop||'').slice(0,80)};c.place=c.talk.prop;try{tnoti('장소가 정해졌어요',`${c.who} 배움님이 '${c.talk.prop}'에서 만나자고 했어요`)}catch(e){}render()}
+  else if(d.placeSt==='again'&&c.talk.st==='prop'){c.talk={st:'wait',prop:'',again:true};try{tnoti('다른 장소를 부탁했어요',`${c.who} 배움님이 다른 곳을 원해요. 다시 제안해 주세요`)}catch(e){}render()}}}
+function ensureWatch(){let rid=null,remote=false;
+ const b=S.booking,t=PT();if(t&&b.rid&&t.st!=='ok'&&S.role!=='mentor'){rid=b.rid;remote=!!b.remote}
+ const c=S.tc;if(!rid&&c&&c.pk==='talk'&&c.rid&&S.role==='mentor'&&(!c.talk||c.talk.st!=='ok')){rid=c.rid;remote=!!c.remote}
+ const key=rid?(remote?'r:':'l:')+rid:'';if(key===WT.key)return;stopWatch();if(!rid)return;WT.key=key;
+ if(!remote){WT.un=lreqOn(all=>onTalkDoc(all[rid]));return}
+ myDB().then(db=>{if(!db||WT.key!==key)return;try{const un=db.doc('baep_requests/'+rid).onSnapshot(sn=>onTalkDoc(sn.exists?sn.data():null),e=>console.warn('[배프] 장소 협의 지켜보기 실패',e));if(WT.key===key)WT.un=un;else un()}catch(e){console.warn(e)}})}
 const talkCard=()=>{const t=PT();if(!t)return '';const tn=(tutor(S.booking.tid)||{name:'프렌드'}).name;
  if(t.st==='ok')return `<div class="card fb-place ok">${I('check')}<span><b>만날 곳이 정해졌어요</b><small>${E(t.name)}</small></span></div>`;
  if(t.st==='prop')return `<div class="card fb-place"><span class="c-pill">장소 제안</span><b>${E(tn)} 프렌드가<br>'${E(t.prop)}'에서 만나자고 해요</b>
@@ -187,7 +212,7 @@ SC.thome=()=>{let h=_thome();const c=S.tc;if(!c||c.pk!=='talk'||!['pay','conf','
  c.talk=c.talk||{st:c.placeSt==='ok'?'ok':c.placeSt==='prop'?'prop':'wait',prop:c.placeSt==='ok'||c.placeSt==='prop'?(c.placeProp||''):''};const t=c.talk;
  const card=t.st==='ok'?`<div class="card fb-place ok">${I('check')}<span><b>만날 곳이 정해졌어요</b><small>${E(t.prop)}</small></span></div>`
   :t.st==='prop'?`<div class="card fb-place"><span class="c-pill">제안 보냄</span><b>'${E(t.prop)}'을(를) 제안했어요</b><span class="small muted">${E(c.who)} 배움님이 좋다고 하면 알려드려요</span><button class="link" data-a="ftalk-edit">다시 고르기</button></div>`
-  :`<div class="card fb-place"><span class="c-pill">장소 제안이 필요해요</span><b>${E(c.who)} 배움님이 만날 곳을<br>정해 달라고 했어요</b>
+  :`<div class="card fb-place"><span class="c-pill">${t.again?'다른 장소를 원해요':'장소 제안이 필요해요'}</span><b>${E(c.who)} 배움님이 ${t.again?'다른 곳에서 만나고 싶어 해요':'만날 곳을<br>정해 달라고 했어요'}</b>
    <span class="small muted">조용하고 사람이 있는 곳을 골라 주세요. 배움님 휴대폰 와이파이가 되는 곳이면 더 좋아요</span>
    <div class="chips">${FPLACES.map(x=>`<button class="chip${t.pick===x?' on':''}" data-a="ftalk-pick" data-v="${E(x)}">${E(x)}</button>`).join('')}</div>
    <input id="ftalk-txt" placeholder="직접 적기 (예: ○○아파트 관리사무소 앞)" value="${E(t.pick&&!FPLACES.includes(t.pick)?t.pick:'')}" maxlength="80">
@@ -219,7 +244,7 @@ A['acc-ok']=()=>{if(!ACC||!ACC.ok)return;const id=ACC.id;ACC=null;accSheet();_ac
 
 /* ===================== 그리기 뒤처리 ===================== */
 const _render=render;
-render=function(){_render.apply(this,arguments);try{markTel()}catch(e){}if(!['thome','treqs'].includes(S.screen)&&ACC){ACC=null;accSheet()}};
+render=function(){_render.apply(this,arguments);try{markTel()}catch(e){}try{ensureWatch()}catch(e){}if(!['thome','treqs'].includes(S.screen)&&ACC){ACC=null;accSheet()}};
 window.addEventListener('load',()=>{try{markTel()}catch(e){}});
 
 /* 작은 모양 */

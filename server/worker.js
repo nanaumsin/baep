@@ -25,6 +25,11 @@
       서버가 Firestore 문서와 Firebase 로그인 계정을 지우고, 카카오면 연결 끊기까지 해요.
    5) 설정 확인   GET /
       "설정됐는지"만 true/false·개수로 보여줘요. (키 값 자체는 절대 보여주지 않아요)
+   6) 휴대폰 문자 인증 (솔라피 Solapi)
+      POST /sms/send-code   {phone}        → {ok, ttl:180}         6자리 인증번호를 문자로 보내요
+      POST /sms/verify-code {phone, code}  → {ok, token, phone, exp} 맞으면 30분짜리 "인증 표"(token)
+      가입(POST /auth/signup, 프렌드)에 phoneToken 을 같이 보내면 서버가 번호가 맞는지 확인해요.
+      솔라피 환경변수 3개 중 하나라도 없으면 SMS_OFF(503) → 앱은 예전(시연) 방식으로 돌아가요.
 
    저장 형식 약속
    - 서버가 적는 시각(createdAt, updatedAt, paidAt, lockUntil, scrubbedAt)은 전부
@@ -52,6 +57,12 @@
      KAKAO_ADMIN_KEY           Secret  (선택) 카카오 Admin 키 — 탈퇴 때 연결 끊기용
      NAVER_CLIENT_ID           Text    네이버 Client ID
      NAVER_CLIENT_SECRET       Secret  네이버 Client Secret
+     SOLAPI_API_KEY            Secret  (문자 인증) 솔라피 API Key
+     SOLAPI_API_SECRET         Secret  (문자 인증) 솔라피 API Secret
+     SMS_FROM                  Text    (문자 인증) 솔라피에 등록한 발신번호 (예: 01012345678)
+     SMS_CODE_SECRET           Secret  (선택) 인증번호 해시·인증 표 서명 키. 비우면 AUTH_STATE_SECRET 을 써요
+     SMS_REQUIRED              Text    (선택) '1' 이면 문자 인증이 켜져 있을 때 프렌드 가입에 phoneToken 이 꼭 있어야 해요
+     SMS_DAILY_MAX             Text    (선택) 하루 최대 발송 수 (기본 300). 요금 폭탄 막기
    ===================================================================== */
 
 /* ---------- 결제 금액표 (여기만 고치면 돼요. 앱의 요금표와 똑같아야 해요) ---------- */
@@ -86,7 +97,7 @@ const PAY_LOCK_MS = 2 * 60 * 1000; // 같은 예약을 두 창에서 동시에 �
 const RESERVED_IDS = new Set(['admin', 'baeum', 'friend', 'demo', 'baep', 'root', 'system', 'test']);
 const RESERVED_PREFIX = /^(kakao|naver)/;
 /* 앱이 보낸 account 에서 서버가 버리는 필드 (서버만 정해요) */
-const ACCOUNT_FORBIDDEN = ['pw', 'pw2', 'role', 'approved', 'paid', 'paidAt', 'orderId', 'createdAt', 'ownerUids', 'admin'];
+const ACCOUNT_FORBIDDEN = ['pw', 'pw2', 'role', 'approved', 'paid', 'paidAt', 'orderId', 'createdAt', 'ownerUids', 'admin', 'phoneVerified', 'phoneToken'];
 /* 공개 프로필(baep_profiles)에 남기는 필드 — ARCH-v2 §2 */
 const PROFILE_FIELDS = ['name', 'school', 'major', 'grade', 'age', 'gender', 'dong', 'road', 'rad', 'intro', 'topics', 'wdays', 'times'];
 const MAX_ACCOUNT_BYTES = 50 * 1024;
@@ -114,6 +125,8 @@ const ROUTES = [
   'GET  /auth/naver/callback',
   'POST /auth/delete',
   'GET  /route?from=<위도,경도>&to=<장소key|위도,경도>  (택시 연습 도로 경로)',
+  'POST /sms/send-code',
+  'POST /sms/verify-code',
 ];
 
 /* ===================================================================== */
@@ -141,8 +154,10 @@ export default {
       if (path === '/auth/check-id' && req.method === 'GET') return await checkId(url, env, cors);
       if (path === '/auth/login' && req.method === 'POST') return await login(req, env, origins, cors);
       if (path === '/auth/signup' && req.method === 'POST') return await signup(req, env, origins, cors);
+      if (path === '/sms/send-code' && req.method === 'POST') return await smsSendCode(req, env, origins, cors);
+      if (path === '/sms/verify-code' && req.method === 'POST') return await smsVerifyCode(req, env, origins, cors);
 
-      if (['/', '/pay/confirm', '/auth/delete', '/auth/check-id', '/auth/login', '/auth/signup'].includes(path) || m) {
+      if (['/', '/pay/confirm', '/auth/delete', '/auth/check-id', '/auth/login', '/auth/signup', '/sms/send-code', '/sms/verify-code'].includes(path) || m) {
         return fail(405, 'METHOD', '이 주소는 그 방식으로 부를 수 없어요', cors);
       }
       return fail(404, 'NOT_FOUND', '없는 주소예요', cors);
@@ -429,6 +444,278 @@ async function taxiRoute(req, url, env, ctx, origins) {
   return routeReply(200, text, allowed, { 'cache-control': 'public, max-age=86400', 'x-route-cache': 'miss', 'access-control-expose-headers': 'x-route-cache' });
 }
 
+/* ============================ 휴대폰 문자 인증 (솔라피) ============================
+   프렌드 가입 3단계의 "인증번호 받기 / 확인" 이 여기를 불러요.
+   - 인증번호는 저장하지 않아요. HMAC(서명 키, 번호+인증번호) 해시만 baep_sms_codes/<번호 해시> 에 둬요.
+     (문서 이름도 번호를 해시한 값이라 휴대폰 번호 자체는 어디에도 남지 않아요. 앱은 이 컬렉션을 못 읽어요 — 규칙의 "나머지 전부 금지")
+   - 3분 안에, 5번 안에 맞혀야 해요. 맞으면 바로 지워서 한 번만 쓸 수 있어요.
+   - 맞으면 30분짜리 "인증 표"(token)를 줘요. 가입할 때 phoneToken 으로 보내면 서버가 번호를 다시 확인해요.
+   - 남용 막기: 같은 번호 30초에 1번·1시간에 5번, 같은 IP 10분에 10번(받기)/30번(확인), 하루 전체 SMS_DAILY_MAX(기본 300)번. */
+const SOLAPI_SEND_URL = 'https://api.solapi.com/messages/v4/send';
+const SMS_COL = 'baep_sms_codes';
+const SMS_CODE_TTL_SEC = 180; // 인증번호는 3분
+const SMS_TOKEN_TTL_SEC = 30 * 60; // 인증 표는 30분
+const SMS_MAX_TRIES = 5; // 5번 틀리면 새로 받아야 해요
+const SMS_RESEND_MS = 30 * 1000; // 같은 번호는 30초에 한 번
+const SMS_HOUR_MS = 60 * 60 * 1000;
+const SMS_PER_HOUR = 5; // 같은 번호는 1시간에 5번
+const SMS_DAILY_DEFAULT = 300; // 하루 전체 발송 상한 (요금 폭탄 막기)
+const SMS_IP_WINDOW_MS = 10 * 60 * 1000;
+const SMS_IP_SEND_MAX = 10;
+const SMS_IP_VERIFY_MAX = 30;
+const SMS_PHONE_RE = /^01[016789]\d{7,8}$/;
+
+/* 문자 인증에 필요한 설정이 다 있으면 {key, secret, from, sign, sa}, 하나라도 없으면 null (→ SMS_OFF) */
+function smsConfig(env) {
+  const key = String(env.SOLAPI_API_KEY || '').trim();
+  const secret = String(env.SOLAPI_API_SECRET || '').trim();
+  const from = String(env.SMS_FROM || '').replace(/\D/g, '');
+  const sign = env.SMS_CODE_SECRET || env.AUTH_STATE_SECRET || '';
+  const sa = readServiceAccount(env);
+  if (!key || !secret || !from || !sign || !sa) return null;
+  return { key, secret, from, sign, sa };
+}
+
+/* '010-1234-5678', '+82 10 1234 5678' → '01012345678'. 휴대폰 번호가 아니면 '' */
+function normPhone(v) {
+  if (typeof v !== 'string' && typeof v !== 'number') return '';
+  const raw = String(v);
+  if (raw.length > 30) return '';
+  let d = raw.replace(/\D/g, '');
+  if (/^82(1\d{8,9})$/.test(d)) d = '0' + d.slice(2);
+  if (!SMS_PHONE_RE.test(d)) return '';
+  if (d.startsWith('010') && d.length !== 11) return '';
+  return d;
+}
+
+/* IP 별 요청 수 (서버 인스턴스별로 세요. 번호별 제한은 Firestore 에 있어서 정확해요) → 넘으면 기다릴 초, 아니면 0 */
+function makeLimiter(windowMs, max) {
+  const hits = new Map();
+  return (key, now = Date.now()) => {
+    if (hits.size > 5000) for (const [k, v] of hits) if (now - v.start >= windowMs) hits.delete(k);
+    let h = hits.get(key);
+    if (!h || now - h.start >= windowMs) {
+      h = { start: now, count: 0 };
+      hits.set(key, h);
+    }
+    return ++h.count > max ? Math.max(1, Math.ceil((h.start + windowMs - now) / 1000)) : 0;
+  };
+}
+const smsSendIpLimit = makeLimiter(SMS_IP_WINDOW_MS, SMS_IP_SEND_MAX);
+const smsVerifyIpLimit = makeLimiter(SMS_IP_WINDOW_MS, SMS_IP_VERIFY_MAX);
+
+const toHex = (bytes) => [...new Uint8Array(bytes)].map((x) => x.toString(16).padStart(2, '0')).join('');
+async function hmacHex(secret, msg) {
+  return toHex(await crypto.subtle.sign('HMAC', await hmacKey(secret), enc.encode(msg)));
+}
+/* 6자리 숫자 (치우침 없게 4294000000 이상은 다시 뽑아요) */
+function smsRandomCode() {
+  const a = new Uint32Array(1);
+  do {
+    crypto.getRandomValues(a);
+  } while (a[0] >= 4294000000);
+  return String(a[0] % 1000000).padStart(6, '0');
+}
+const smsDocPath = async (sign, phone) => `${SMS_COL}/p${(await hmacHex(sign, 'baep-sms-phone:' + phone)).slice(0, 40)}`;
+const smsCodeHash = (sign, phone, code) => hmacHex(sign, `baep-sms-code:${phone}:${code}`);
+const smsTooMany = (code, sec, message, cors, extra) =>
+  fail(429, code, message, { ...cors, 'Retry-After': String(sec) }, { retryAfter: sec, ...(extra || {}) });
+
+/* ---- 인증 표: base64url(JSON {t:'phone', ph, e}) + "." + 서명. 로그인 state 와 섞이지 않게 키를 따로 만들어요 ---- */
+async function signPhoneToken(phone, sign) {
+  const body = jsonToB64url({ t: 'phone', ph: phone, e: nowSec() + SMS_TOKEN_TTL_SEC });
+  const sig = await crypto.subtle.sign('HMAC', await hmacKey('baep-sms-token|' + sign), enc.encode(body));
+  return body + '.' + bytesToB64url(sig);
+}
+/* 맞으면 번호(숫자만), 틀리거나 시간이 지났으면 '' */
+async function verifyPhoneToken(token, sign) {
+  try {
+    const [body, sig, extra] = String(token || '').split('.');
+    if (!body || !sig || extra !== undefined || token.length > 1000) return '';
+    const ok = await crypto.subtle.verify('HMAC', await hmacKey('baep-sms-token|' + sign), b64urlToBytes(sig), enc.encode(body));
+    if (!ok) return '';
+    const d = b64urlToJson(body);
+    if (!d || d.t !== 'phone' || !(Number(d.e) > nowSec())) return '';
+    return normPhone(d.ph);
+  } catch {
+    return '';
+  }
+}
+
+/* ---- 솔라피 보내기 (HMAC-SHA256 인증 헤더) ----
+   Authorization: HMAC-SHA256 apiKey=<키>, date=<ISO 8601>, salt=<랜덤>, signature=<hex HMAC-SHA256(date+salt, API Secret)> */
+async function solapiAuth(key, secret) {
+  const date = new Date().toISOString();
+  const salt = toHex(crypto.getRandomValues(new Uint8Array(16)));
+  const signature = await hmacHex(secret, date + salt);
+  return `HMAC-SHA256 apiKey=${key}, date=${date}, salt=${salt}, signature=${signature}`;
+}
+async function solapiSend(cfg, to, text) {
+  let r;
+  try {
+    r = await fetch(SOLAPI_SEND_URL, {
+      method: 'POST',
+      headers: { Authorization: await solapiAuth(cfg.key, cfg.secret), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { to, from: cfg.from, text } }),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (e) {
+    console.log('solapi network', e && e.name);
+    return false;
+  }
+  const j = await r.json().catch(() => ({}));
+  // 솔라피 응답 본문(키·잔액 등)은 앱으로 넘기지 않고 코드만 기록해요
+  if (!r.ok) {
+    console.log('solapi fail', r.status, (j && j.errorCode) || '');
+    return false;
+  }
+  if (j && j.statusCode && !/^2/.test(String(j.statusCode))) {
+    console.log('solapi status', j.statusCode);
+    return false;
+  }
+  return true;
+}
+
+/* POST /sms/send-code {phone} */
+async function smsSendCode(req, env, origins, cors) {
+  if (!originOk(req.headers.get('Origin'), origins)) return fail(403, 'ORIGIN', '허용되지 않은 사이트예요', cors);
+  const cfg = smsConfig(env);
+  if (!cfg) return fail(503, 'SMS_OFF', '문자 인증이 아직 준비되지 않았어요', cors);
+  const { body, error } = await readJson(req, 4 * 1024);
+  if (error) return error === 'BAD_INPUT' ? badInput(cors) : badJson(cors);
+  const phone = normPhone(body.phone);
+  if (!phone) return fail(400, 'BAD_PHONE', '휴대폰 번호를 010-0000-0000처럼 적어 주세요', cors);
+
+  const ipWait = smsSendIpLimit(req.headers.get('cf-connecting-ip') || 'unknown');
+  if (ipWait) return smsTooMany('SMS_LIMIT', ipWait, '인증번호를 너무 여러 번 받았어요. 잠시 후 다시 해 주세요', cors);
+
+  const fs = firestore(cfg.sa);
+  const path = await smsDocPath(cfg.sign, phone);
+  const now = Date.now();
+  const cur = await fs.get(path);
+  const d = (cur && cur.data) || {};
+  const last = Number(d.sentAt) || 0;
+  if (now - last < SMS_RESEND_MS) {
+    const sec = Math.max(1, Math.ceil((last + SMS_RESEND_MS - now) / 1000));
+    return smsTooMany('SMS_WAIT', sec, `인증번호를 방금 보냈어요. ${sec}초 뒤에 다시 받아 주세요`, cors);
+  }
+  let hourStart = Number(d.hourStart) || 0;
+  let hourCount = Number(d.hourCount) || 0;
+  if (now - hourStart >= SMS_HOUR_MS) {
+    hourStart = now;
+    hourCount = 0;
+  }
+  if (hourCount >= SMS_PER_HOUR) {
+    const sec = Math.max(1, Math.ceil((hourStart + SMS_HOUR_MS - now) / 1000));
+    return smsTooMany('SMS_LIMIT', sec, `인증번호를 너무 여러 번 받았어요. ${Math.ceil(sec / 60)}분 뒤에 다시 해 주세요`, cors);
+  }
+
+  const code = smsRandomCode();
+  const day = new Date(now + 9 * 3600 * 1000).toISOString().slice(0, 10).replace(/-/g, ''); // 한국 날짜
+  const data = {
+    codeHash: await smsCodeHash(cfg.sign, phone, code),
+    exp: now + SMS_CODE_TTL_SEC * 1000,
+    tries: 0,
+    sentAt: now,
+    hourStart,
+    hourCount: hourCount + 1,
+    expireAt: new Date(now + 24 * 3600 * 1000), // (선택) Firestore TTL 정책을 이 필드에 걸면 하루 뒤 저절로 지워져요
+  };
+  let r;
+  try {
+    // 번호 문서(같은 순간 두 번 눌러도 한 번만) + 오늘 발송 수 +1 을 한 번에
+    r = await fs.commit([
+      fs.wPatch(path, data, { pre: cur ? { updateTime: cur.updateTime } : { exists: false } }),
+      fs.wPatch(`${SMS_COL}/day-${day}`, { day }, { pre: null, transforms: [{ fieldPath: 'count', increment: { integerValue: '1' } }] }),
+    ]);
+  } catch (e) {
+    if (e instanceof FsError && e.conflict) return smsTooMany('SMS_WAIT', 30, '인증번호를 방금 보냈어요. 30초 뒤에 다시 받아 주세요', cors);
+    throw e;
+  }
+  const tr = r.writeResults && r.writeResults[1] && r.writeResults[1].transformResults;
+  const dayCount = tr && tr[0] ? Number(fromValue(tr[0])) : 0;
+  const dayMax = Number(env.SMS_DAILY_MAX) > 0 ? Number(env.SMS_DAILY_MAX) : SMS_DAILY_DEFAULT;
+  const undo = () => fs.patch(path, { codeHash: '', exp: 0, sentAt: 0 }).catch(() => {});
+  if (dayCount > dayMax) {
+    await undo();
+    return smsTooMany('SMS_BUSY', 3600, '오늘은 인증 문자를 더 보낼 수 없어요. 운영팀에 알려 주세요', cors);
+  }
+  const ok = await solapiSend(cfg, phone, `[배프] 인증번호 ${code} (3분 안에 입력해 주세요)`);
+  if (!ok) {
+    await undo(); // 못 보냈으니 바로 다시 받을 수 있게 (1시간 횟수는 그대로 세요)
+    return fail(502, 'SMS_FAIL', '문자를 보내지 못했어요. 번호를 확인하고 잠시 후 다시 해 주세요', cors);
+  }
+  return json(200, { ok: true, ttl: SMS_CODE_TTL_SEC }, cors);
+}
+
+/* POST /sms/verify-code {phone, code} */
+async function smsVerifyCode(req, env, origins, cors) {
+  if (!originOk(req.headers.get('Origin'), origins)) return fail(403, 'ORIGIN', '허용되지 않은 사이트예요', cors);
+  const cfg = smsConfig(env);
+  if (!cfg) return fail(503, 'SMS_OFF', '문자 인증이 아직 준비되지 않았어요', cors);
+  const { body, error } = await readJson(req, 4 * 1024);
+  if (error) return error === 'BAD_INPUT' ? badInput(cors) : badJson(cors);
+  const phone = normPhone(body.phone);
+  if (!phone) return fail(400, 'BAD_PHONE', '휴대폰 번호를 010-0000-0000처럼 적어 주세요', cors);
+  const code = String(body.code == null ? '' : body.code).replace(/\s/g, '');
+  if (!/^\d{6}$/.test(code)) return fail(400, 'BAD_CODE', '인증번호 6자리를 적어 주세요', cors);
+
+  const ipWait = smsVerifyIpLimit(req.headers.get('cf-connecting-ip') || 'unknown');
+  if (ipWait) return smsTooMany('SMS_LIMIT', ipWait, '너무 여러 번 시도했어요. 잠시 후 다시 해 주세요', cors);
+
+  const fs = firestore(cfg.sa);
+  const path = await smsDocPath(cfg.sign, phone);
+  const now = Date.now();
+  const cur = await fs.get(path);
+  const d = (cur && cur.data) || {};
+  const expired = () => fail(410, 'CODE_EXPIRED', '인증번호 시간이 지났어요. 인증번호를 다시 받아 주세요', cors);
+  if (!cur || !d.codeHash || !(Number(d.exp) > now)) return expired();
+  const tooMany = () => fail(429, 'TOO_MANY', `인증번호를 ${SMS_MAX_TRIES}번 틀렸어요. 인증번호를 다시 받아 주세요`, cors, { left: 0 });
+  if (Number(d.tries) >= SMS_MAX_TRIES) return tooMany();
+
+  const want = await smsCodeHash(cfg.sign, phone, code);
+  if (!constantTimeEqual(enc.encode(want), enc.encode(String(d.codeHash)))) {
+    // 틀린 횟수는 Firestore 가 직접 +1 (동시에 여러 번 보내도 정확히 세요)
+    const r = await fs.commit([fs.wPatch(path, { lastFailAt: now }, { transforms: [{ fieldPath: 'tries', increment: { integerValue: '1' } }] })]);
+    const tr = r.writeResults && r.writeResults[0] && r.writeResults[0].transformResults;
+    const tries = tr && tr[0] ? Number(fromValue(tr[0])) : Number(d.tries || 0) + 1;
+    const left = Math.max(0, SMS_MAX_TRIES - tries);
+    if (!left) {
+      await fs.patch(path, { codeHash: '', exp: 0 });
+      return tooMany();
+    }
+    return fail(400, 'BAD_CODE', `인증번호가 맞지 않아요. ${left}번 더 해 볼 수 있어요`, cors, { left });
+  }
+  // 맞았어요 → 한 번만 쓰게 지워요 (그 사이 다른 요청이 문서를 바꿨으면 다시 받게 해요)
+  try {
+    await fs.commit([fs.wPatch(path, { codeHash: '', exp: 0, tries: 0, verifiedAt: now }, { pre: { updateTime: cur.updateTime } })]);
+  } catch (e) {
+    if (e instanceof FsError && (e.conflict || e.notFound)) return expired();
+    throw e;
+  }
+  const token = await signPhoneToken(phone, cfg.sign);
+  return json(200, { ok: true, token, ttl: SMS_TOKEN_TTL_SEC }, cors);
+}
+
+/* 프렌드 가입 때 phoneToken 확인 → {res: 에러 응답} | {verified: true|false}
+   - 문자 인증이 꺼져 있으면 아무것도 안 봐요 (예전과 같아요)
+   - phoneToken 을 보냈으면: 서명·시간·번호(account.tu.phone)가 맞아야 해요
+   - 안 보냈으면: SMS_REQUIRED='1' 일 때만 거절해요 (시연 모드의 자동 채우기 가입이 막히지 않게 기본은 선택) */
+async function phoneProof(body, account, env, cors) {
+  const cfg = smsConfig(env);
+  if (!cfg) return { verified: false };
+  const tok = typeof body.phoneToken === 'string' ? body.phoneToken.trim() : '';
+  if (!tok) {
+    if (String(env.SMS_REQUIRED || '').trim() === '1') return { res: fail(400, 'PHONE_UNVERIFIED', '휴대폰 본인인증을 먼저 해 주세요', cors) };
+    return { verified: false };
+  }
+  const ph = await verifyPhoneToken(tok, cfg.sign);
+  if (!ph) return { res: fail(400, 'PHONE_UNVERIFIED', '휴대폰 인증 시간이 지났어요. 인증번호를 다시 받아 주세요', cors) };
+  const claimed = normPhone(account && account.tu && account.tu.phone);
+  if (claimed !== ph) return { res: fail(400, 'PHONE_MISMATCH', '인증한 번호와 적은 번호가 달라요. 번호를 다시 인증해 주세요', cors) };
+  return { verified: true };
+}
+
 /* ============================ 설정 확인 ============================ */
 
 function health(env, origins, cors) {
@@ -447,6 +734,7 @@ function health(env, origins, cors) {
         firebase: !!sa,
         stateSecret: !!env.AUTH_STATE_SECRET, // 간편로그인에 꼭 필요해요
         kakaoUnlink: !!env.KAKAO_ADMIN_KEY, // 탈퇴 때 카카오 연결 끊기 (선택)
+        sms: !!smsConfig(env), // 문자 인증 (솔라피 키 2개 + 발신번호 + 서명 키 + Firebase)
       },
       firestore: !!sa, // 서비스 계정 JSON 을 제대로 읽었는지 (Firestore·계정 기능에 꼭 필요)
       adminIds: adminIds(env).size, // 운영자 계정 "개수"만 보여줘요
@@ -849,13 +1137,15 @@ async function signup(req, env, origins, cors) {
     const provider = uid.split(':')[0];
     const existing = await linkedAccount(fs, uid);
     if (existing) return issueSocial(sa, uid, provider, existing, cors); // 이미 가입함 → 같은 계정 토큰 (몇 번 불러도 같아요)
+    const proof = role === 'mentor' ? await phoneProof(body, account, env, cors) : { verified: false };
+    if (proof.res) return proof.res;
 
     // 앱이 보낸 id 는 무시해요. 네이버 아이디가 대소문자만 다른 사람과 겹치면 해시 아이디로 한 번 더 시도해요.
     const first = await socialIdFor(uid);
     const hashed = provider + (await sha256Hex(uid)).slice(0, 15);
     for (const id of first === hashed ? [first] : [first, hashed]) {
       try {
-        await fs.commit(signupWrites(fs, { id, uid, role, provider, account, profile, now, secret: { pwHash: '', salt: '', iter: 0 } }));
+        await fs.commit(signupWrites(fs, { id, uid, role, provider, account, profile, now, secret: { pwHash: '', salt: '', iter: 0 }, phoneVerified: proof.verified }));
       } catch (e) {
         if (!(e instanceof FsError) || !e.conflict) throw e;
         // 동시에 두 번 눌렀으면 먼저 된 쪽 계정을 돌려줘요
@@ -878,10 +1168,12 @@ async function signup(req, env, origins, cors) {
   }
   const taken = () => fail(409, 'ID_TAKEN', '이미 있는 아이디예요. 다른 아이디를 적어 주세요', cors);
   if (reservedId(id, env)) return taken();
+  const proof = role === 'mentor' ? await phoneProof(body, account, env, cors) : { verified: false };
+  if (proof.res) return proof.res;
   const uid = 'acct:' + id;
   const secret = await hashPassword(pw);
   try {
-    await fs.commit(signupWrites(fs, { id, uid, role, provider: 'password', account, profile, now, secret }));
+    await fs.commit(signupWrites(fs, { id, uid, role, provider: 'password', account, profile, now, secret, phoneVerified: proof.verified }));
   } catch (e) {
     if (e instanceof FsError && e.conflict) return taken();
     throw e;
@@ -891,10 +1183,13 @@ async function signup(req, env, origins, cors) {
   return json(200, { ok: true, token, acct: id, role }, cors);
 }
 
-/* 가입 때 한 번에(전부 되거나 전부 안 되게) 만드는 문서들. 모두 "없을 때만 만들기" */
-function signupWrites(fs, { id, uid, role, provider, account, profile, now, secret }) {
+/* 가입 때 한 번에(전부 되거나 전부 안 되게) 만드는 문서들. 모두 "없을 때만 만들기"
+   phoneVerified: 문자 인증 표(phoneToken)를 서버가 확인했으면 true
+     → baep_secrets 에 phoneVerifiedAt, 공개 프로필에 phoneVerified:true (앱은 이 칸을 못 고쳐요 — 규칙의 profileFields 에 없음) */
+function signupWrites(fs, { id, uid, role, provider, account, profile, now, secret, phoneVerified }) {
+  const pv = phoneVerified ? { phoneVerifiedAt: now } : {};
   const writes = [
-    fs.wCreate(`baep_secrets/${id}`, { ...secret, role, fails: 0, lockUntil: 0, createdAt: now, uids: [uid] }),
+    fs.wCreate(`baep_secrets/${id}`, { ...secret, role, fails: 0, lockUntil: 0, createdAt: now, uids: [uid], ...pv }),
     fs.wCreate(`baep_accounts/${id}`, {
       ...account,
       role,
@@ -903,7 +1198,7 @@ function signupWrites(fs, { id, uid, role, provider, account, profile, now, secr
       ownerUids: [uid],
     }),
   ];
-  if (role === 'mentor') writes.push(fs.wCreate(`baep_profiles/${id}`, { ...(profile || {}), approved: false, acct: id, updatedAt: now }));
+  if (role === 'mentor') writes.push(fs.wCreate(`baep_profiles/${id}`, { ...(profile || {}), ...(phoneVerified ? { phoneVerified: true } : {}), approved: false, acct: id, updatedAt: now }));
   if (provider !== 'password') writes.push(fs.wCreate(`baep_users/${uid}`, { acct: id, role, provider, createdAt: now }));
   return writes;
 }

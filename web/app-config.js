@@ -19,10 +19,11 @@ window.BAEP_MODE = 'demo';
     JavaScript SDK 도메인에 https://nanaumsin.github.io 와 https://appassets.androidplatform.net 를 등록해야 지도가 떠요) */
 window.BAEP_KAKAO_JS_KEY = '1ed386eca684069e65bad635e28a2636';
 
-/* 혼자 연습 › 키오스크 주문 연습 주소 (동림님 깃허브 키오스크 연습장)
-   주소를 넣으면 앱 안에서 그 페이지를 열어요. 비워 두면 앱에 들어 있는 키오스크 연습(practice.html)으로 열어요.
-   예) 'https://아이디.github.io/저장소이름/' */
-window.BAEP_KIOSK_URL = '';
+/* 혼자 연습 › 키오스크 주문 연습 주소
+   기본은 앱에 들어 있는 '배프 카페' 키오스크 연습(kiosk-cafe/)이에요. 다른 연습장 주소로 바꿀 수도 있어요.
+   비워 두면 practice.html 의 간단한 키오스크 연습으로 열어요.
+   열 때 ?mode=practice|test&embed=1 을 붙여요. 연습장이 결과를 postMessage 로 보내면 숙지도에 반영돼요. */
+window.BAEP_KIOSK_URL = 'kiosk-cafe/index.html';   // 배프 카페 키오스크 연습 (앱에 들어 있어요)
 
 (function () {
   var m = window.BAEP_MODE === 'live' ? 'live' : 'demo';

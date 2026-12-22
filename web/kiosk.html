@@ -903,6 +903,20 @@ const AUTH_MSG={BAD_LOGIN:'아이디나 비밀번호가 맞지 않아요',LOCKED
  PAY_IN_PROGRESS:'다른 화면에서 결제하고 있어요. 잠시 후 다시 확인해 주세요',NOT_PAYABLE:'프렌드가 수락한 뒤에 결제할 수 있어요',NOT_OWNER:'내 예약만 결제할 수 있어요',
  BAD_AMOUNT:'결제 금액이 맞지 않아요. 처음부터 다시 해 주세요',REF_NOT_FOUND:'결제할 예약을 찾지 못했어요',DB:'잠깐 연결이 안 돼요. 잠시 뒤 다시 해 주세요'};
 const errMsg=r=>(r&&r.code==='LOCKED'&&+r.retryAfter>0)?`여러 번 틀려서 ${Math.max(1,Math.ceil(r.retryAfter/60))}분 동안 잠겼어요. 잠시 후 다시 해 주세요`:(r&&AUTH_MSG[r.code])||(r&&r.message)||'잠시 후 다시 해 주세요';
+/* ---------- 휴대폰 문자 인증 도우미 (프렌드 가입 3단계 · tu-code / tu-verify) ---------- */
+Object.assign(AUTH_MSG,{PHONE_UNVERIFIED:'휴대폰 본인인증을 다시 해 주세요',PHONE_MISMATCH:'인증한 번호와 적은 번호가 달라요. 번호를 다시 인증해 주세요'});
+let SMS_BUSY=false,SMS_T=0;
+const SMS_MSG={BAD_PHONE:'휴대폰 번호를 010-0000-0000처럼 적어 주세요',SMS_FAIL:'문자를 보내지 못했어요. 번호를 확인하고 잠시 후 다시 해 주세요',
+ SMS_BUSY:'오늘은 인증 문자를 더 보낼 수 없어요. 운영팀에 알려 주세요',ORIGIN:'이 화면에서는 문자 인증을 할 수 없어요. 앱에서 다시 해 주세요',NET:'인터넷 연결을 확인해 주세요'};
+const smsErr=r=>{if(r&&(r.code==='SMS_WAIT'||r.code==='SMS_LIMIT')&&+r.retryAfter>0){const t=+r.retryAfter;return t<120?`인증번호를 방금 보냈어요. ${t}초 뒤에 다시 받아 주세요`:`인증번호를 너무 여러 번 받았어요. ${Math.ceil(t/60)}분 뒤에 다시 해 주세요`}
+ return (r&&SMS_MSG[r.code])||(r&&r.message)||'잠시 후 다시 해 주세요'};
+/* 버튼을 잠깐 막고 글자 바꾸기 (txt 가 null 이면 원래대로) */
+const smsBtn=(a,txt)=>{const b=document.querySelector(`#phone [data-a="${a}"]`);if(!b)return;if(txt==null){b.disabled=false;if(b.dataset.t0){b.textContent=b.dataset.t0;delete b.dataset.t0}}else{if(!b.dataset.t0)b.dataset.t0=b.textContent;b.disabled=true;b.textContent=txt}};
+const smsLeftText=()=>{const ms=(+S.tu.codeExp||0)-Date.now();if(ms>0&&!SMS_T)setTimeout(smsTimer,0);if(!(ms>0))return '시간이 지났어요 · \'다시 받기\'를 눌러 주세요';const sec=Math.ceil(ms/1000);return `남은 시간 ${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`};
+/* 남은 시간을 1초마다 바꿔요 (화면 전체를 다시 그리지 않아요) */
+function smsTimer(){clearInterval(SMS_T);const stop=()=>{clearInterval(SMS_T);SMS_T=0};SMS_T=setInterval(()=>{const el=document.getElementById('tu-timer');if(!el||!S.tu.codeSent){if(S.screen!=='tsign3'||!S.tu.codeSent)stop();return}
+ if(!(S.tu.codeExp>Date.now()))stop();el.textContent=smsLeftText()},1000)}
+const smsFocus=()=>setTimeout(()=>{const el=document.getElementById('tu-code');if(el)el.focus()},60);
 /* o.bearer: 지금 Firebase 로그인한 사람의 ID 토큰을 붙여요 (결제 승인·탈퇴·간편로그인 가입) */
 async function api(path,body,o={}){if(!WORKER)return {ok:false,code:'NO_SERVER'};
  const h={};if(body)h['Content-Type']='application/json';
@@ -1001,14 +1015,14 @@ async function loadFriends(force){if(!live())return;if(!force&&Date.now()-_lfAt<
   if(n&&['list','topic','detail'].includes(S.screen))render()}catch(e){console.warn('[배프] 프렌드 목록을 못 읽었어요',e)}}
 /* 가입 (아이디·비밀번호 또는 간편로그인). 서버가 계정을 만들고 token 을 돌려줘요. 비밀번호는 서버로만 보내고 어디에도 남기지 않아요 */
 const ID_RE=/^[a-z][a-z0-9]{3,19}$/;
-async function doSignup({role,id,pw,account,profile}){const soc=window.BAEP_SOCIAL||null;
+async function doSignup({role,id,pw,account,profile,phoneToken}){const soc=window.BAEP_SOCIAL||null;
  account=stripPw(account);
  if((soc&&soc.demo)||(!WORKER&&DEMO_MODE&&!soc)){/* 시연: 서버 없이 이 기기 메모리에만 */
   const lid=soc?soc.localId:id;if(!soc&&ACCOUNTS[lid])return {ok:false,code:'ID_TAKEN'};
   ACCOUNTS[lid]=Object.assign({role,demo:true,local:true},account,role==='mentor'?{approved:false}:{});window.BAEP_SOCIAL=null;return {ok:true,acct:lid,role,local:true}}
  if(!NET)return {ok:false,code:'NO_SERVER'};
  if(!soc){const c=await api('/auth/check-id?id='+encodeURIComponent(id));if(!c.ok)return c;if(c.available===false)return {ok:false,code:'ID_TAKEN'}}
- const body={role,account};if(profile)body.profile=profile;if(!soc){body.id=id;body.pw=pw}
+ const body={role,account};if(profile)body.profile=profile;if(phoneToken)body.phoneToken=phoneToken;if(!soc){body.id=id;body.pw=pw}
  const r=await api('/auth/signup',body,soc?{bearer:true}:{});if(!r.ok)return r;
  const s=await signInToken(r.token);if(!s||!s.acct)return {ok:false,code:'SIGNED_NO_LOGIN',message:'가입은 됐어요. 로그인 화면에서 다시 로그인해 주세요'};
  window.BAEP_SOCIAL=null;return {ok:true,acct:s.acct,role:s.role||role}}
@@ -1706,7 +1720,7 @@ SC.tsign3=()=>{const u=S.tu;const a=u.agree;const all=a.every(Boolean);const ag=
  <div class="fld"><span>휴대폰 본인인증 <b class="req-star">*</b></span>
   ${u.phoneOk?`<div class="sms-ok">${I('check')}<span><b>${esc(u.phone)}</b> 본인인증 완료</span></div>`:`
   <div class="asearch"><input id="tu-phone" inputmode="tel" value="${esc(u.phone)}" placeholder="010-0000-0000"><button class="btn b" data-a="tu-code">${u.codeSent?'다시 받기':'인증번호 받기'}</button></div>
-  ${u.codeSent?`<div class="asearch"><input id="tu-code" inputmode="numeric" maxlength="6" placeholder="인증번호 6자리"><button class="btn b" data-a="tu-verify">확인</button></div><small class="muted">남은 시간 3:00<span class="demo-only"> · 시연용 인증번호 123456</span></small>`:''}`}
+  ${u.codeSent?`<div class="asearch"><input id="tu-code" inputmode="numeric" maxlength="6" placeholder="인증번호 6자리"><button class="btn b" data-a="tu-verify">확인</button></div><small class="muted"><span id="tu-timer">${smsLeftText()}</span>${u.smsMode==='real'?'':'<span class="demo-only"> · 시연용 인증번호 123456</span>'}</small>`:''}`}
  </div>
  <div class="row2"><label class="fld"><span>은행</span><select id="tu-bank">${opts(['국민은행','신한은행','우리은행','하나은행','카카오뱅크','토스뱅크'],u.bank)}</select></label><label class="fld"><span>예금주</span><input value="${esc(u.name)}" readonly></label></div>
  <label class="fld"><span>계좌번호 <b class="req-star">*</b> <small style="font-weight:600;color:var(--ink-3)">수업료를 받을 계좌 · 예금주는 가입한 이름과 같아야 해요</small></span><input id="tu-acct" inputmode="numeric" placeholder="- 없이 숫자만" value="${esc(u.acct)}"></label>
@@ -2147,12 +2161,37 @@ const A={
   if(NET&&WORKER){const c=await api('/auth/check-id?id='+encodeURIComponent(S.tu.id));if(!c.ok){toast(errMsg(c),3200);return}if(c.available===false){toast(AUTH_MSG.ID_TAKEN);return}}
   go('tsign2')},
  'tu-next2':()=>{if(S.tEdit){S.tEdit=false;addMe();const a=S.me&&ACCOUNTS[S.me];if(a&&a.tu)Object.assign(a.tu,stripPw(S.tu));if(live())updateProfile();back();toast('바꾼 내용을 저장했어요');return}go('tsign3')},
- 'tu-code':()=>{const el=document.getElementById('tu-phone');const ph=(el&&el.value.trim())||'';if(!/^01\d-?\d{3,4}-?\d{4}$/.test(ph)){toast('휴대폰 번호를 010-0000-0000처럼 적어 주세요');return}S.tu.phone=ph;if(!DEMO_MODE){S.tu.phoneOk=true;render();toast('번호를 저장했어요. 승인 전에 운영팀이 이 번호로 확인 연락을 드려요',3600);return}S.tu.codeSent=true;render();toast('인증번호를 보냈어요 (시연용 123456)')},
- 'tu-verify':()=>{const el=document.getElementById('tu-code');if((el&&el.value.trim())!=='123456'){toast('인증번호가 맞지 않아요');return}S.tu.phoneOk=true;render();toast('본인인증을 마쳤어요')},
+ /* 휴대폰 문자 인증 (서버 server/worker.js 의 /sms/send-code · /sms/verify-code, 솔라피)
+    - 서버(NET·WORKER)가 있으면 먼저 서버에 물어봐요. ok → 진짜 문자 + 3분 카운트다운 (S.tu.smsMode='real')
+    - 서버가 "문자 인증 꺼짐"(SMS_OFF: 솔라피 키 없음 · NOT_FOUND: 아직 옛 서버 · 서버 없음)이면 예전 그대로:
+        'demo' 모드 → 시연용 인증번호 123456 (S.tu.smsMode='demo')
+        'live' 모드 → 번호만 저장하고 운영팀이 승인 전에 확인 연락 (지금까지 'live' 가 하던 그대로)
+    - 'demo' 모드에서 인터넷이 끊겼을 때도 시연이 멈추지 않게 123456 으로 넘어가요. 'live' 는 안내만 해요. */
+ 'tu-code':async()=>{const u=S.tu;if(SMS_BUSY)return;const el=document.getElementById('tu-phone');const ph=(el&&el.value.trim())||'';if(!/^01\d-?\d{3,4}-?\d{4}$/.test(ph)){toast('휴대폰 번호를 010-0000-0000처럼 적어 주세요');return}
+  u.phone=ph;u.phoneToken='';let r={ok:false,code:'NO_SERVER'};
+  if(NET&&WORKER){SMS_BUSY=true;smsBtn('tu-code','보내는 중…');try{r=await api('/sms/send-code',{phone:ph})}finally{SMS_BUSY=false}}
+  if(r.ok){u.smsMode='real';u.smsPhone=ph.replace(/\D/g,'');u.codeSent=true;u.codeExp=Date.now()+(+r.ttl||180)*1000;render();smsTimer();smsFocus();toast('인증번호를 문자로 보냈어요. 3분 안에 적어 주세요',3200);return}
+  const off=['SMS_OFF','NOT_FOUND','NO_SERVER'].includes(r.code)||(DEMO_MODE&&r.code==='NET');
+  if(!off){smsBtn('tu-code',null);toast(smsErr(r),3600);return}
+  if(!DEMO_MODE){u.phoneOk=true;render();toast('번호를 저장했어요. 승인 전에 운영팀이 이 번호로 확인 연락을 드려요',3600);return}
+  u.smsMode='demo';u.smsPhone=ph.replace(/\D/g,'');u.codeSent=true;u.codeExp=Date.now()+180000;render();smsTimer();smsFocus();toast('인증번호를 보냈어요 (시연용 123456)')},
+ 'tu-verify':async()=>{const u=S.tu;if(SMS_BUSY)return;const el=document.getElementById('tu-code');const code=((el&&el.value)||'').replace(/\s/g,'');
+  if(!/^\d{6}$/.test(code)){toast('인증번호 6자리를 적어 주세요');return}
+  if(u.smsPhone&&String(u.phone||'').replace(/\D/g,'')!==u.smsPhone){toast('번호가 바뀌었어요. 인증번호를 다시 받아 주세요',3200);return}
+  if(u.smsMode!=='real'&&!DEMO_MODE){u.codeSent=false;render();toast('인증번호를 다시 받아 주세요');return}
+  if(u.smsMode!=='real'){if(code!=='123456'){toast('인증번호가 맞지 않아요');return}u.phoneOk=true;u.codeSent=false;u.codeExp=0;render();toast('본인인증을 마쳤어요');return}
+  if(u.codeExp&&Date.now()>u.codeExp){toast('인증번호 시간이 지났어요. \'다시 받기\'를 눌러 주세요',3400);return}
+  SMS_BUSY=true;smsBtn('tu-verify','확인 중…');let r;try{r=await api('/sms/verify-code',{phone:u.phone,code})}finally{SMS_BUSY=false}
+  if(r.ok){u.phoneToken=r.token||'';u.phoneOk=true;u.codeSent=false;u.codeExp=0;render();toast('본인인증을 마쳤어요');return}
+  smsBtn('tu-verify',null);
+  if(r.code==='BAD_CODE'){if(el){el.value='';el.focus()}toast(+r.left>0?`인증번호가 맞지 않아요. ${+r.left}번 더 해 볼 수 있어요`:'인증번호 6자리를 적어 주세요',3200);return}
+  if(r.code==='CODE_EXPIRED'||r.code==='TOO_MANY'){u.codeExp=0;render();toast(r.code==='TOO_MANY'?'인증번호를 여러 번 틀렸어요. \'다시 받기\'를 눌러 새 번호를 받아 주세요':'인증번호 시간이 지났어요. \'다시 받기\'를 눌러 주세요',3600);return}
+  toast(smsErr(r),3400)},
  'tu-submit':()=>{const u=S.tu;if(S._busy)return;S._busy=true;const b=document.getElementById('nx');if(b){b.disabled=true;b.textContent='보내고 있어요…'}
-  (async()=>{const account={date:md(TODAYN),tu:stripPw({...u,photo:u.photo?'sample':'',approved:false,codeSent:false})};
-   const r=await doSignup({role:'mentor',id:u.id,pw:u.pw,account,profile:pubProfile(u)});S._busy=false;
-   if(!r.ok){toast(errMsg(r),3400);render();return}
+  (async()=>{const account={date:md(TODAYN),tu:stripPw({...u,photo:u.photo?'sample':'',approved:false,codeSent:false,phoneToken:undefined,smsMode:undefined,smsPhone:undefined,codeExp:undefined})};
+   const r=await doSignup({role:'mentor',id:u.id,pw:u.pw,account,profile:pubProfile(u),phoneToken:u.phoneOk&&u.phoneToken||''});S._busy=false;
+   if(!r.ok){if(r.code==='PHONE_UNVERIFIED'||r.code==='PHONE_MISMATCH'){u.phoneOk=false;u.phoneToken='';u.codeSent=false}toast(errMsg(r),3400);render();return}
+   u.phoneToken='';
    u.pw='';u.pw2='';u.linked=true;u.approved=false;ACCOUNTS[r.acct]=Object.assign({role:'mentor',approved:false},account,r.local?{demo:true,local:true}:{});
    S.me=r.acct;S.member.mentor=true;addMe();
    if(!live()){/* 시연: 같은 기기의 시연 운영자 화면에 보이게 */

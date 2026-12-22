@@ -1,6 +1,6 @@
 # 배프 서버 (Cloudflare Worker) — v2
 
-`worker.js` 파일 하나가 **아이디/비밀번호 계정 + 결제 승인 + 카카오·네이버 로그인 + 회원 탈퇴**를 다 해요.
+`worker.js` 파일 하나가 **아이디/비밀번호 계정 + 결제 승인 + 카카오·네이버 로그인 + 회원 탈퇴 + 휴대폰 문자 인증**을 다 해요.
 서버와 앱이 함께 지키는 약속은 `docs/ARCH-v2.md` 에 있어요. (주소·필드 이름은 그 문서가 기준이에요)
 
 | 파일 | 뭐예요 |
@@ -50,6 +50,12 @@ Type 이 **Secret** 인 것은 꼭 Secret 으로 골라요 (한 번 넣으면 �
 | `KAKAO_ADMIN_KEY` | **Secret** | 카카오 → 앱 키 → **Admin 키** (탈퇴 때 카카오 연결 끊기용) | 선택 |
 | `NAVER_CLIENT_ID` | Text | 네이버 개발자센터 → 내 애플리케이션 → Client ID | 네이버 |
 | `NAVER_CLIENT_SECRET` | **Secret** | 같은 곳의 Client Secret | 네이버 |
+| `SOLAPI_API_KEY` | **Secret** | 솔라피 API Key (`NCS…` 로 시작) — 아래 "문자 인증 켜는 법" | 문자 인증 |
+| `SOLAPI_API_SECRET` | **Secret** | 솔라피 API Secret | 문자 인증 |
+| `SMS_FROM` | Text | 솔라피에 **등록·승인된** 발신번호 (예: `01012345678`, `-` 있어도 돼요) | 문자 인증 |
+| `SMS_CODE_SECRET` | **Secret** | (선택) 인증번호 해시·인증 표 서명 키. 비우면 `AUTH_STATE_SECRET` 을 써요 | 선택 |
+| `SMS_REQUIRED` | Text | (선택) `1` 이면 문자 인증이 켜져 있을 때 **인증 안 한 프렌드 가입을 서버가 거절**해요. 실제 서비스(`live`)를 열 때 켜는 걸 추천해요 | 선택 |
+| `SMS_DAILY_MAX` | Text | (선택) 하루 최대 발송 수. 비우면 300 (요금 폭탄 막기) | 선택 |
 
 이미 넣어 둔 값(`AUTH_STATE_SECRET`, `KAKAO_REST_KEY`, `KAKAO_CLIENT_SECRET`, `FIREBASE_SERVICE_ACCOUNT`)은 그대로 두면 돼요.
 **새로 넣을 것: `TOSS_SECRET_KEY`(Secret), `ADMIN_IDS`(Text).**
@@ -66,12 +72,13 @@ Type 이 **Secret** 인 것은 꼭 Secret 으로 골라요 (한 번 넣으면 �
 브라우저로 `https://baep.bc0521.workers.dev/` 를 열어요.
 
 ```json
-{"ok":true, "version":2, "configured":{"toss":true,"kakao":true,"naver":false,"firebase":true,"stateSecret":true,"kakaoUnlink":false},
+{"ok":true, "version":2, "configured":{"toss":true,"kakao":true,"naver":false,"firebase":true,"stateSecret":true,"kakaoUnlink":false,"sms":false},
  "firestore":true, "adminIds":1, ...}
 ```
 
 - `firestore:false` → `FIREBASE_SERVICE_ACCOUNT` 를 덜 복사했을 가능성이 커요.
 - `adminIds` 는 운영자 계정 **개수**만 보여줘요(아이디는 안 보여요).
+- `sms:false` → 솔라피 키 2개·발신번호(`SMS_FROM`) 중 하나가 빠졌어요 (또는 `AUTH_STATE_SECRET`/`FIREBASE_SERVICE_ACCOUNT` 가 없어요). 이때 앱은 예전처럼 동작해요(아래 13번).
 - 키 값 자체는 절대 보여주지 않으니 안심하세요.
 
 ## 4. Firestore 규칙 게시하기
@@ -108,9 +115,11 @@ Type 이 **Secret** 인 것은 꼭 Secret 으로 골라요 (한 번 넣으면 �
 |---|---|---|
 | `GET /auth/check-id?id=` | 아이디 중복 확인 → `{ok, available}` | `BAD_ID` |
 | `POST /auth/login` `{id, pw}` | 로그인 → `{ok, token, acct, role}` | `BAD_LOGIN`(401), `LOCKED`(429, `retryAfter` 초) |
-| `POST /auth/signup` | 가입 → `{ok, token, acct, role}` | `BAD_ID`, `BAD_PW`, `BAD_ROLE`, `BAD_INPUT`, `ID_TAKEN`(409) |
+| `POST /auth/signup` | 가입 → `{ok, token, acct, role}` (프렌드는 `phoneToken` 을 같이 보낼 수 있어요) | `BAD_ID`, `BAD_PW`, `BAD_ROLE`, `BAD_INPUT`, `ID_TAKEN`(409), `PHONE_UNVERIFIED`·`PHONE_MISMATCH`(400) |
 | `POST /pay/confirm` (Bearer) | 결제 승인 → `{ok:true, …토스 응답, recorded}` | `AUTH_REQUIRED`, `NOT_OWNER`(403), `NOT_PAYABLE`(409), `ALREADY_PAID`(409), `PAY_IN_PROGRESS`(409), `BAD_AMOUNT`, `REF_NOT_FOUND`(404) |
 | `POST /auth/delete` (Bearer) | 탈퇴 → `{ok, deleted:{…개수}, kakaoUnlinked}` | `AUTH_REQUIRED`, `BAD_TOKEN` |
+| `POST /sms/send-code` `{phone}` | 인증번호 문자 보내기 → `{ok, ttl:180}` | `SMS_OFF`(503), `BAD_PHONE`(400), `SMS_WAIT`·`SMS_LIMIT`·`SMS_BUSY`(429, `retryAfter` 초), `SMS_FAIL`(502), `ORIGIN`(403) |
+| `POST /sms/verify-code` `{phone, code}` | 인증번호 확인 → `{ok, token, ttl:1800}` | `SMS_OFF`(503), `BAD_CODE`(400, `left` 남은 횟수), `CODE_EXPIRED`(410), `TOO_MANY`(429, 5번 틀림), `SMS_LIMIT`(429) |
 | `GET /` | 설정 확인 | |
 | 어디서든 | 저장소 연결이 잠깐 안 될 때 | `DB`(503) — 잠시 뒤 다시 |
 
@@ -170,6 +179,39 @@ Type 이 **Secret** 인 것은 꼭 Secret 으로 골라요 (한 번 넣으면 �
    - 네이버 로그인 Callback URL: `https://baep.bc0521.workers.dev/auth/naver/callback`
 4. 처음엔 "개발 중" 상태라 **멤버관리**에 등록한 네이버 아이디만 로그인돼요. 실제 서비스 전엔 **검수 요청**을 해야 해요.
 
+## 13. 문자 인증 켜는 법 (솔라피 Solapi)
+
+프렌드 가입 3단계의 **"인증번호 받기 → 확인"** 이 진짜 문자로 바뀌어요.
+켜기 전(설정이 하나라도 빠졌을 때)에는 앱이 예전 그대로예요:
+`demo` 모드는 시연용 인증번호 `123456`, `live` 모드는 번호만 저장하고 운영팀이 승인 전에 확인 연락.
+(서버를 아직 새 코드로 Deploy 하지 않았을 때도 똑같이 예전 방식으로 돌아가요)
+
+1. https://solapi.com 가입 → 본인인증 → 포인트 **충전** (문자는 건당 요금이 나가는 충전식이에요)
+2. 콘솔 → **발신번호 관리** → 문자를 보낼 번호 등록 (전기통신사업법 때문에 등록·승인된 번호로만 보낼 수 있어요.
+   팀원 본인 휴대폰이면 휴대폰 인증으로 바로 되고, 회사·다른 사람 번호면 서류 심사가 있어요)
+3. 콘솔 → **API Key 관리** → 새 API Key 만들기 → **API Key** 와 **API Secret** 을 복사
+   (⚠ "허용 IP" 는 비워 두세요. Cloudflare 워커는 나가는 IP 가 계속 바뀌어요)
+4. 워커에 환경변수 넣기 — 대시보드: 워커 → Settings → Variables and Secrets → Add
+   - `SOLAPI_API_KEY` (Secret), `SOLAPI_API_SECRET` (Secret), `SMS_FROM` (Text, 2번에서 등록한 번호)
+   - wrangler 를 쓰면:
+     ```
+     npx wrangler secret put SOLAPI_API_KEY
+     npx wrangler secret put SOLAPI_API_SECRET
+     npx wrangler secret put SMS_FROM        # (Text 로 넣어도 돼요)
+     ```
+5. 새 `worker.js` 로 **Deploy** (1번 "다시 올리기") → 워커 주소 `/` 에서 `"sms":true` 확인
+6. 앱에서 프렌드 가입 3단계 → 내 번호로 "인증번호 받기" → 문자 `[배프] 인증번호 123456 (3분 안에 입력해 주세요)` 가 오는지 확인
+7. 실제 서비스(`live`)를 열 때는 `SMS_REQUIRED` = `1` 도 넣어서, 인증 안 한 가입(옛 앱·조작한 요청)을 서버가 막게 해요.
+   (`demo` 모드의 자동 채우기 가입은 인증 표 없이 가입하므로, 시연 중에는 켜지 마세요)
+
+어떻게 지켜요
+- 인증번호 자체는 저장하지 않아요. `baep_sms_codes/<번호를 해시한 이름>` 에 **해시만** 둬요 — 3분이 지나면 못 써요 (휴대폰 번호 원문도 안 남아요). 앱은 이 컬렉션을 못 읽어요(규칙의 "나머지 전부 금지").
+- 5번 틀리면 그 인증번호는 버리고 새로 받아야 해요. 맞으면 바로 지워서 한 번만 쓸 수 있어요.
+- 같은 번호는 30초에 1번·1시간에 5번, 같은 IP 는 10분에 10번(받기)/30번(확인), 하루 전체 `SMS_DAILY_MAX`(기본 300)번까지만 보내요.
+- 맞으면 30분짜리 "인증 표"(`token`)를 줘요. 프렌드 가입 때 `phoneToken` 으로 보내면 서버가 서명·시간·번호(`account.tu.phone`)를 다시 확인하고,
+  공개 프로필에 `phoneVerified:true`, `baep_secrets` 에 `phoneVerifiedAt` 을 적어요. (앱은 이 칸을 못 고쳐요)
+- (선택) Firestore 콘솔 → TTL 정책에서 `baep_sms_codes` 컬렉션의 `expireAt` 필드를 걸면 지난 기록이 하루 뒤 저절로 지워져요.
+
 ## 로그인 실패 코드 (`#baep_auth_error=...`)
 
 | 코드 | 뜻 | 해결 |
@@ -188,9 +230,10 @@ Type 이 **Secret** 인 것은 꼭 Secret 으로 골라요 (한 번 넣으면 �
 
 - **무료 요금제 주의**: 비밀번호 암호화(10만 번 계산)는 CPU 를 꽤 써요. 로그인·가입 때 Cloudflare 가 "CPU 한도 초과(오류 1102)" 를 내면
   Workers 유료 요금제(월 5달러)로 올리는 게 가장 쉬워요. (`worker.js` 의 `PBKDF2_ITER` 를 줄여도 되지만 보안이 약해져요. 이미 가입한 사람은 저장된 횟수로 계속 확인돼요)
+- **문자 요금**: 인증 문자는 보낼 때마다 솔라피 포인트가 줄어요. 콘솔에서 잔액 알림을 켜 두고, `SMS_DAILY_MAX` 로 하루 상한을 정해요.
 - **로그인을 너무 많이 시도하는 공격**이 걱정되면 Cloudflare → Security → WAF → Rate limiting 에서 `/auth/login` 에 분당 횟수 제한을 걸 수 있어요.
 
 ## 고친 뒤 점검 (선택)
 
-컴퓨터에 Node 22 가 있으면 `node server/test-worker.mjs` → `결과: 54개 통과, 0개 실패` 가 나오면 OK.
+컴퓨터에 Node 22 가 있으면 `node server/test-worker.mjs` → `결과: 67개 통과, 0개 실패` 가 나오면 OK.
 (가짜 Firestore·가짜 토스·가짜 카카오로 점검해요. 진짜 서버는 안 불러요)

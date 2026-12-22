@@ -141,12 +141,12 @@ const lsDump = p => p.evaluate(() => JSON.stringify(Object.fromEntries(Object.ke
   await A(M1, 'o-pay'); await sleep(1000);
   const app0 = BE.get('baep_outing_apps/o1_kimbok');
   check('outing app created (no amount/status/paid from client)', app0 && app0.acct === 'kimbok' && app0.companions.length === 1 && !('amount' in app0) && !('status' in app0) && !('paid' in app0), app0);
-  check('toss amount = 120000', await M1.evaluate(() => /120,000원/.test(document.querySelector('.pyw.tp') ? document.querySelector('.pyw.tp').textContent : '')));
+  check('toss amount = 60000 (2명 × 30,000)', await M1.evaluate(() => /60,000원/.test(document.querySelector('.pyw.tp') ? document.querySelector('.pyw.tp').textContent : '')));
   await A(M1, 'tp-go');
   await M1.waitForURL(/toss=ok/, { timeout: 10000 }).catch(() => {});
   await L.until(M1, () => window.S && S.screen === 'o_done', 25000);
   s = await L.st(M1); const app1 = BE.get('baep_outing_apps/o1_kimbok');
-  check('outing paid → o_done', s.screen === 'o_done' && app1.paid === true && app1.amount === 120000, { s, app1 });
+  check('outing paid → o_done', s.screen === 'o_done' && app1.paid === true && app1.amount === 60000, { s, app1 });
   await shot(M1, '16-outing-done');
 
   /* ---------- 10. 운영자 AI 배정 · 확정 ---------- */

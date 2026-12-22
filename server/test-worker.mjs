@@ -279,6 +279,11 @@ globalThis.fetch = async (input, init = {}) => {
     }
     case 'https://kapi.kakao.com/v1/user/unlink':
       return jsonRes(200, { id: Number(new URLSearchParams(body).get('target_id')) });
+    case 'https://api.solapi.com/messages/v4/send': {
+      if (mockMode.solapiFail) return jsonRes(400, { errorCode: 'InvalidSenderNumber', errorMessage: 'secret solapi detail' });
+      const m = JSON.parse(body).message;
+      return jsonRes(200, { groupId: 'G1', messageId: 'M1', to: m.to, from: m.from, type: 'SMS', statusCode: '2000', statusMessage: '정상 접수' });
+    }
   }
   throw new Error('예상 못한 fetch: ' + url);
 };
@@ -370,7 +375,7 @@ await test('GET / : 설정 상태가 true/false·개수로만 나와요', async 
   eq(res.status, 200);
   const j = await res.json();
   eq(j.ok, true);
-  eq(j.configured, { toss: true, kakao: true, naver: true, firebase: true, stateSecret: true, kakaoUnlink: true });
+  eq(j.configured, { toss: true, kakao: true, naver: true, firebase: true, stateSecret: true, kakaoUnlink: true, sms: false });
   eq(j.firestore, true);
   eq(j.adminIds, 2, '규칙에 맞는 아이디만 셈');
   assert(Array.isArray(j.routes) && j.routes.length > 8, 'routes 목록');
@@ -378,7 +383,7 @@ await test('GET / : 설정 상태가 true/false·개수로만 나와요', async 
   assert(!text.includes('SECRET') && !text.includes('PRIVATE KEY') && !text.includes('baepadmin'), '비밀값·운영자 아이디가 보이면 안 돼요');
   eq(j.allowedOrigins, [GH, 'https://hohowww12.github.io', APP], '기본 허용 주소');
   const empty = await (await call('/', { env: {} })).json();
-  eq(empty.configured, { toss: false, kakao: false, naver: false, firebase: false, stateSecret: false, kakaoUnlink: false });
+  eq(empty.configured, { toss: false, kakao: false, naver: false, firebase: false, stateSecret: false, kakaoUnlink: false, sms: false });
   eq(empty.firestore, false);
   eq(empty.adminIds, 0);
 });
@@ -1259,6 +1264,231 @@ await test('없는 주소 404, 잘못된 방식 405', async () => {
   eq((await call('/auth/check-id', { method: 'POST' })).status, 405);
   const j = await (await call('/nope')).json();
   eq([j.ok, j.code], [false, 'NOT_FOUND']);
+});
+
+
+/* ---------------- 휴대폰 문자 인증 (POST /sms/send-code · /sms/verify-code) ---------------- */
+const SMS_ENV = { ...baseEnv, SOLAPI_API_KEY: 'NCS_TESTKEY', SOLAPI_API_SECRET: 'solapi-secret-xyz', SMS_FROM: '010-5555-0000' };
+const solapiCalls = () => calls.filter((c) => c.url === 'https://api.solapi.com/messages/v4/send');
+let smsIp = 0;
+const smsPost = (path, obj, o = {}) => post(path, obj, { env: SMS_ENV, ...o, headers: { 'cf-connecting-ip': o.ip || '10.9.0.' + ++smsIp, ...(o.headers || {}) } });
+const sentCode = () => {
+  const c = solapiCalls().at(-1);
+  assert(c, '솔라피를 부르지 않았어요');
+  return /인증번호 (\d{6})/.exec(JSON.parse(c.body).message.text)[1];
+};
+const smsDocKey = () => [...db.keys()].find((k) => /^baep_sms_codes\/p[0-9a-f]{40}$/.test(k));
+const setSmsField = (k, v) => { const d = raw(smsDocKey()); d.fields[k] = V(v); };
+
+await test('sms : 인증번호 보내기 — 솔라피 서명 헤더·본문 · 번호/인증번호는 저장 안 함', async () => {
+  const { status, j, res } = await smsPost('/sms/send-code', { phone: '010-1234-5678' });
+  eq([status, j.ok, j.ttl], [200, true, 180]);
+  assert(res.headers.get('Access-Control-Allow-Origin') === GH, 'CORS');
+  const c = solapiCalls();
+  eq(c.length, 1);
+  eq(c[0].method, 'POST');
+  eq(c[0].headers.get('Content-Type'), 'application/json');
+  const m = /^HMAC-SHA256 apiKey=([^,]+), date=([^,]+), salt=([0-9a-f]{32}), signature=([0-9a-f]{64})$/.exec(c[0].headers.get('Authorization'));
+  assert(m, '인증 헤더 모양: ' + c[0].headers.get('Authorization'));
+  eq(m[1], 'NCS_TESTKEY');
+  assert(Math.abs(Date.parse(m[2]) - Date.now()) < 60000 && m[2] === new Date(Date.parse(m[2])).toISOString(), 'date 는 ISO 8601');
+  const k = await crypto.subtle.importKey('raw', enc.encode('solapi-secret-xyz'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = Buffer.from(await crypto.subtle.sign('HMAC', k, enc.encode(m[2] + m[3]))).toString('hex');
+  eq(m[4], sig, 'signature = HMAC-SHA256(date+salt, API Secret)');
+  const b = JSON.parse(c[0].body);
+  eq(Object.keys(b), ['message']);
+  eq([b.message.to, b.message.from], ['01012345678', '01055550000']);
+  const code = sentCode();
+  eq(b.message.text, `[배프] 인증번호 ${code} (3분 안에 입력해 주세요)`);
+  const key = smsDocKey();
+  assert(key, '번호 해시 문서');
+  const d = doc(key);
+  eq([d.tries, d.hourCount], [0, 1]);
+  assert(d.exp > Date.now() + 170000 && d.exp <= Date.now() + 180000, '3분 뒤 만료');
+  assert(/^[0-9a-f]{64}$/.test(d.codeHash), '인증번호는 해시만');
+  const all = JSON.stringify([...db.entries()]);
+  assert(!all.includes('01012345678') && !all.includes('010-1234-5678'), '번호 원문 없음');
+  assert(!all.includes(`"${code}"`) && !all.includes(':' + code), '인증번호 원문 없음');
+  const day = [...db.keys()].find((x) => /^baep_sms_codes\/day-\d{8}$/.test(x));
+  eq(doc(day).count, 1, '오늘 발송 수');
+  // 같은 번호 다른 표기(+82)도 같은 문서 → 30초 안이면 SMS_WAIT
+  const again = await smsPost('/sms/send-code', { phone: '+82 10 1234 5678' });
+  eq([again.status, again.j.code], [429, 'SMS_WAIT']);
+  assert(again.j.retryAfter > 0 && again.j.retryAfter <= 30 && again.res.headers.get('Retry-After') === String(again.j.retryAfter), 'retryAfter');
+  eq(solapiCalls().length, 1, '두 번째는 안 보냄');
+});
+
+await test('sms : 설정이 하나라도 빠지면 SMS_OFF(503) · 아무것도 안 쓰고 안 보내요', async () => {
+  for (const k of ['SOLAPI_API_KEY', 'SOLAPI_API_SECRET', 'SMS_FROM', 'FIREBASE_SERVICE_ACCOUNT']) {
+    const env = { ...SMS_ENV };
+    delete env[k];
+    for (const path of ['/sms/send-code', '/sms/verify-code']) {
+      const { status, j } = await smsPost(path, { phone: '010-1234-5678', code: '123456' }, { env });
+      eq([k, path, status, j.ok, j.code], [k, path, 503, false, 'SMS_OFF']);
+    }
+  }
+  const { AUTH_STATE_SECRET, ...noSign } = SMS_ENV;
+  eq((await smsPost('/sms/send-code', { phone: '01012345678' }, { env: noSign })).j.code, 'SMS_OFF', '서명 키 없음');
+  eq((await smsPost('/sms/send-code', { phone: '01012345678' }, { env: baseEnv })).status, 503);
+  eq(db.size, 0);
+  eq(calls.length, 0, '바깥 서버를 부르지 않음');
+  const h = await (await call('/', { env: SMS_ENV })).json();
+  eq(h.configured.sms, true);
+  assert(!JSON.stringify(h).includes('solapi-secret') && !JSON.stringify(h).includes('NCS_TESTKEY'), '키 값 안 보임');
+  assert(h.routes.includes('POST /sms/send-code') && h.routes.includes('POST /sms/verify-code'));
+});
+
+await test('sms : 번호 형식(BAD_PHONE) · 다른 사이트(ORIGIN) · 405', async () => {
+  for (const ph of ['', '02-123-4567', '010-123-4567', '010-1234-56789', '1234', 'abc', null, 123, '0101234567'.repeat(4), { x: 1 }]) {
+    const { status, j } = await smsPost('/sms/send-code', { phone: ph });
+    eq([JSON.stringify(ph), status, j.code], [JSON.stringify(ph), 400, 'BAD_PHONE']);
+  }
+  eq((await smsPost('/sms/send-code', { phone: '011-123-4567' })).status, 200, '011 옛 번호(10자리)는 돼요');
+  eq((await smsPost('/sms/send-code', { phone: '01012345678' }, { origin: 'https://evil.example' })).j.code, 'ORIGIN');
+  eq((await smsPost('/sms/send-code', { phone: '01012345678' }, { origin: null })).status, 403, 'Origin 없으면 거절');
+  eq((await smsPost('/sms/verify-code', { phone: '01012345678', code: '123456' }, { origin: 'https://evil.example' })).status, 403);
+  eq((await smsPost('/sms/send-code', 'not json')).j.code, 'BAD_JSON');
+  eq((await call('/sms/send-code', { env: SMS_ENV })).status, 405);
+  eq((await call('/sms/verify-code', { env: SMS_ENV })).status, 405);
+  eq(solapiCalls().length, 1);
+});
+
+await test('sms : 같은 번호 1시간 5번 · 같은 IP 10분 10번 · 하루 상한(SMS_DAILY_MAX)', async () => {
+  for (let i = 0; i < 5; i++) {
+    if (i) setSmsField('sentAt', 0); // 30초 기다린 셈
+    eq((await smsPost('/sms/send-code', { phone: '010-2222-3333' })).status, 200, `${i + 1}번째`);
+  }
+  setSmsField('sentAt', 0);
+  const r = await smsPost('/sms/send-code', { phone: '010-2222-3333' });
+  eq([r.status, r.j.code], [429, 'SMS_LIMIT']);
+  assert(r.j.retryAfter > 3000 && /분 뒤/.test(r.j.message), '1시간 안내');
+  setSmsField('hourStart', Date.now() - 3600001);
+  eq((await smsPost('/sms/send-code', { phone: '010-2222-3333' })).status, 200, '1시간 지나면 다시 돼요');
+
+  db.clear();
+  for (let i = 0; i < 10; i++) eq((await smsPost('/sms/send-code', { phone: '010-3000-00' + String(i).padStart(2, '0') }, { ip: '10.8.8.8' })).status, 200);
+  const ipr = await smsPost('/sms/send-code', { phone: '010-3000-0099' }, { ip: '10.8.8.8' });
+  eq([ipr.status, ipr.j.code], [429, 'SMS_LIMIT'], '같은 IP 11번째');
+  eq((await smsPost('/sms/send-code', { phone: '010-3000-0099' }, { ip: '10.8.8.9' })).status, 200, '다른 IP 는 괜찮아요');
+
+  db.clear();
+  calls = [];
+  const env = { ...SMS_ENV, SMS_DAILY_MAX: '2' };
+  eq((await smsPost('/sms/send-code', { phone: '010-4000-0001' }, { env })).status, 200);
+  eq((await smsPost('/sms/send-code', { phone: '010-4000-0002' }, { env })).status, 200);
+  const busy = await smsPost('/sms/send-code', { phone: '010-4000-0003' }, { env });
+  eq([busy.status, busy.j.code], [429, 'SMS_BUSY']);
+  eq(solapiCalls().length, 2, '상한을 넘으면 안 보냄');
+});
+
+await test('sms : 솔라피 실패 → SMS_FAIL(502) · 본문은 안 넘기고 바로 다시 받을 수 있어요', async () => {
+  mockMode.solapiFail = true;
+  const r = await smsPost('/sms/send-code', { phone: '010-1234-5678' });
+  eq([r.status, r.j.code], [502, 'SMS_FAIL']);
+  assert(!JSON.stringify(r.j).includes('secret solapi'), '솔라피 응답 본문 숨김');
+  eq(doc(smsDocKey()).codeHash, '', '못 보낸 인증번호는 지움');
+  mockMode.solapiFail = false;
+  eq((await smsPost('/sms/send-code', { phone: '010-1234-5678' })).status, 200, '30초 안 기다려도 돼요');
+});
+
+await test('sms : 확인 — 맞으면 token(한 번만), 틀리면 남은 횟수, 형식이 틀리면 횟수 안 셈', async () => {
+  await smsPost('/sms/send-code', { phone: '010-1234-5678' });
+  const code = sentCode();
+  const wrong = code === '000000' ? '111111' : '000000';
+  const fmt = await smsPost('/sms/verify-code', { phone: '010-1234-5678', code: '12a' });
+  eq([fmt.status, fmt.j.code, fmt.j.left], [400, 'BAD_CODE', undefined]);
+  const w = await smsPost('/sms/verify-code', { phone: '010-1234-5678', code: wrong });
+  eq([w.status, w.j.code, w.j.left], [400, 'BAD_CODE', 4]);
+  assert(/4번/.test(w.j.message), '남은 횟수 안내');
+  const ok = await smsPost('/sms/verify-code', { phone: '+82-10-1234-5678', code: ' ' + code + ' ' });
+  eq([ok.status, ok.j.ok, ok.j.ttl], [200, true, 1800]);
+  const [b64] = ok.j.token.split('.');
+  const t = JSON.parse(Buffer.from(b64, 'base64url').toString());
+  eq([t.t, t.ph], ['phone', '01012345678']);
+  assert(t.e > Date.now() / 1000 + 1700 && t.e <= Date.now() / 1000 + 1800, '30분');
+  eq(doc(smsDocKey()).codeHash, '', '쓴 인증번호는 지움');
+  const reuse = await smsPost('/sms/verify-code', { phone: '010-1234-5678', code });
+  eq([reuse.status, reuse.j.code], [410, 'CODE_EXPIRED'], '한 번만 쓸 수 있어요');
+  const none = await smsPost('/sms/verify-code', { phone: '010-9999-9999', code });
+  eq([none.status, none.j.code], [410, 'CODE_EXPIRED'], '받은 적 없는 번호');
+});
+
+await test('sms : 3분 지나면 CODE_EXPIRED · 5번 틀리면 TOO_MANY(429) 후 맞는 번호도 안 돼요', async () => {
+  await smsPost('/sms/send-code', { phone: '010-1234-5678' });
+  let code = sentCode();
+  setSmsField('exp', Date.now() - 1);
+  const ex = await smsPost('/sms/verify-code', { phone: '010-1234-5678', code });
+  eq([ex.status, ex.j.code], [410, 'CODE_EXPIRED']);
+
+  setSmsField('sentAt', 0);
+  await smsPost('/sms/send-code', { phone: '010-1234-5678' });
+  code = sentCode();
+  eq(doc(smsDocKey()).tries, 0, '새로 받으면 횟수 처음부터');
+  const wrong = code === '000000' ? '111111' : '000000';
+  for (let left = 4; left >= 1; left--) eq((await smsPost('/sms/verify-code', { phone: '010-1234-5678', code: wrong })).j.left, left);
+  const last = await smsPost('/sms/verify-code', { phone: '010-1234-5678', code: wrong });
+  eq([last.status, last.j.code, last.j.left], [429, 'TOO_MANY', 0]);
+  const after = await smsPost('/sms/verify-code', { phone: '010-1234-5678', code });
+  assert(!after.j.ok && [410, 429].includes(after.status), '맞는 번호도 거절 → 다시 받기');
+  // 같은 IP 10분에 30번 넘게 확인하면 SMS_LIMIT
+  for (let i = 0; i < 30; i++) await smsPost('/sms/verify-code', { phone: '010-7777-0000', code: '123456' }, { ip: '10.7.7.7' });
+  eq((await smsPost('/sms/verify-code', { phone: '010-7777-0000', code: '123456' }, { ip: '10.7.7.7' })).j.code, 'SMS_LIMIT');
+});
+
+async function smsToken(phone) {
+  setSmsFieldSafe();
+  await smsPost('/sms/send-code', { phone });
+  const r = await smsPost('/sms/verify-code', { phone, code: sentCode() });
+  assert(r.j.ok, '인증 표 받기');
+  return r.j.token;
+}
+function setSmsFieldSafe() { for (const k of db.keys()) if (k.startsWith('baep_sms_codes/p')) raw(k).fields.sentAt = V(0); }
+const friendBody = (id, phone, extra = {}) => ({ id, pw: 'abcdef', role: 'mentor', account: { tu: { name: '김민지', phone } }, profile: { name: '김민지' }, ...extra });
+
+await test('sms : 가입(프렌드) phoneToken — 맞으면 phoneVerified, 번호가 다르면 PHONE_MISMATCH, 가짜·지난 표는 PHONE_UNVERIFIED', async () => {
+  const tok = await smsToken('010-1234-5678');
+  const ok = await post('/auth/signup', friendBody('minji30', '010-1234-5678', { phoneToken: tok }), { env: SMS_ENV });
+  eq(ok.status, 200);
+  eq(doc('baep_profiles/minji30').phoneVerified, true);
+  assert(doc('baep_secrets/minji30').phoneVerifiedAt > 1.7e12, '서버만 보는 인증 시각');
+  assert(!('phoneToken' in doc('baep_accounts/minji30')), '표는 저장 안 함');
+
+  const mis = await post('/auth/signup', friendBody('minji31', '010-9999-8888', { phoneToken: tok }), { env: SMS_ENV });
+  eq([mis.status, mis.j.code], [400, 'PHONE_MISMATCH']);
+  const forged = tok.slice(0, -2) + (tok.endsWith('A') ? 'BB' : 'AA');
+  eq((await post('/auth/signup', friendBody('minji32', '010-1234-5678', { phoneToken: forged }), { env: SMS_ENV })).j.code, 'PHONE_UNVERIFIED');
+  const { state } = await start('kakao', GH + '/index.html', SMS_ENV);
+  eq((await post('/auth/signup', friendBody('minji33', '010-1234-5678', { phoneToken: state }), { env: SMS_ENV })).j.code, 'PHONE_UNVERIFIED', '로그인 state 는 인증 표가 아니에요');
+  const realNow = Date.now;
+  Date.now = () => realNow() + 31 * 60 * 1000;
+  try {
+    eq((await post('/auth/signup', friendBody('minji34', '010-1234-5678', { phoneToken: tok }), { env: SMS_ENV })).j.code, 'PHONE_UNVERIFIED', '30분 지난 표');
+  } finally {
+    Date.now = realNow;
+  }
+  for (const id of ['minji31', 'minji32', 'minji33', 'minji34']) assert(!db.has('baep_accounts/' + id), '실패하면 안 만들어요 ' + id);
+  // 앱이 phoneVerified 를 직접 넣어도 버려요
+  const fake = await post('/auth/signup', friendBody('minji35', '010-1111-1111', { account: { phoneVerified: true, tu: { phone: '010-1111-1111' } }, profile: { name: 'x', phoneVerified: true } }), { env: SMS_ENV });
+  eq(fake.status, 200);
+  assert(!('phoneVerified' in doc('baep_accounts/minji35')) && !('phoneVerified' in doc('baep_profiles/minji35')), '앱이 보낸 phoneVerified 버림');
+});
+
+await test('sms : phoneToken 없이 가입 — 기본은 돼요, SMS_REQUIRED=1 이면 PHONE_UNVERIFIED (문자 꺼져 있으면 상관없음)', async () => {
+  eq((await post('/auth/signup', friendBody('minji40', '010-1234-5678'), { env: SMS_ENV })).status, 200);
+  assert(!('phoneVerified' in doc('baep_profiles/minji40')));
+  const req1 = { ...SMS_ENV, SMS_REQUIRED: '1' };
+  const r = await post('/auth/signup', friendBody('minji41', '010-1234-5678'), { env: req1 });
+  eq([r.status, r.j.code], [400, 'PHONE_UNVERIFIED']);
+  eq((await post('/auth/signup', { id: 'grandma41', pw: 'abcdef', role: 'mentee', account: {} }, { env: req1 })).status, 200, '배움님 가입은 상관없음');
+  eq((await post('/auth/signup', friendBody('minji42', '010-1234-5678'), { env: { ...baseEnv, SMS_REQUIRED: '1' } })).status, 200, '문자 인증이 꺼져 있으면 예전처럼');
+  // 소셜 가입(프렌드)도 같은 검사
+  const ktok = await makeIdToken({ sub: 'kakao:5550001', claims: { provider: 'kakao' } });
+  const s1 = await post('/auth/signup', { role: 'mentor', account: { tu: { phone: '010-1234-5678' } } }, { headers: bearer(ktok), env: req1 });
+  eq([s1.status, s1.j.code], [400, 'PHONE_UNVERIFIED']);
+  const ptok = await smsToken('010-1234-5678');
+  const s2 = await post('/auth/signup', { role: 'mentor', account: { tu: { phone: '010-1234-5678' } }, phoneToken: ptok }, { headers: bearer(ktok), env: req1 });
+  eq(s2.status, 200);
+  eq(doc('baep_profiles/' + s2.j.acct).phoneVerified, true);
 });
 
 

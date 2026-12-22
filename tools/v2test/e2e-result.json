@@ -128,7 +128,7 @@
     ],
     "approved": false,
     "acct": "minji01",
-    "updatedAt": 1796089789592
+    "updatedAt": 1797912988590
    }
   },
   {
@@ -185,7 +185,7 @@
    "name": "request created in Firestore (wait)",
    "ok": true,
    "info": {
-    "rid": "rmx41hy4pszmo",
+    "rid": "rmxy6zfgghmao",
     "to": "minji01",
     "from": "kimbok",
     "payerAcct": "kimbok",
@@ -199,16 +199,21 @@
      "taxi"
     ],
     "memo": "",
-    "day": 20789,
+    "day": 20810,
     "time": "10:00",
     "dur": 60,
+    "pair": false,
     "place": "우리 집으로 와주세요",
     "pk": "home",
     "payer": "본인 결제",
     "st": "wait",
-    "created": 1796089808905,
-    "updated": 1796089808905
+    "created": 1797913007872,
+    "updated": 1797913007872
    }
+  },
+  {
+   "name": "friend accept asks to confirm the date first",
+   "ok": true
   },
   {
    "name": "friend accept → st ok",
@@ -270,11 +275,11 @@
       "phone": "010-5555-6666"
      }
     ],
-    "createdAt": 1796089864321
+    "createdAt": 1797913054935
    }
   },
   {
-   "name": "toss amount = 120000",
+   "name": "toss amount = 60000 (2명 × 30,000)",
    "ok": true
   },
   {
@@ -309,11 +314,11 @@
        "phone": "010-5555-6666"
       }
      ],
-     "createdAt": 1796089864321,
+     "createdAt": 1797913054935,
      "paid": true,
-     "paidAt": 1796089866289,
-     "orderId": "baep-mx41j69m-vo0wqp",
-     "amount": 120000
+     "paidAt": 1797913056947,
+     "orderId": "baep-mxy70h5c-reou9t",
+     "amount": 60000
     }
    }
   },
@@ -363,7 +368,7 @@
     ],
     "warn": false,
     "confirmed": false,
-    "updatedAt": 1796089904205
+    "updatedAt": 1797913094958
    }
   },
   {
@@ -397,6 +402,10 @@
    }
   }
  ],
- "errors": [],
+ "errors": [
+  "[mentee1] console.error: Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+  "[friend1] console.error: Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED",
+  "[friend1] console.error: Failed to load resource: the server responded with a status of 404 (Not Found)"
+ ],
  "denied": []
 }

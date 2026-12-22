@@ -12,7 +12,7 @@ const ADMIN_IDS = ['opsadmin'];
 const RESERVED = ['admin', 'baeum', 'friend', 'demo', 'baep', 'root', 'system', 'test'];
 const ID_RE = /^[a-z][a-z0-9]{3,19}$/;
 const LESSON = { 60: [20000, 30000], 90: [25000, 40000] };
-const OUTING_PRICE = 60000;
+const OUTING_PRICE = 30000; // 12.21~ 1인 30,000원 (server/worker.js 와 같아요)
 
 function resolveSV(v) { if (v && typeof v === 'object') { if (v.__sv === 'ts') return now(); if (Array.isArray(v)) return v.map(resolveSV); const o = {}; for (const k in v) o[k] = resolveSV(v[k]); return o; } return v; }
 function claimsOf(tok) {
